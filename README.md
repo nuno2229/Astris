@@ -65,7 +65,7 @@ Nothing, unless you switch it on: the local AI if it's outside your network, Dis
 
 ## Updating, backups and rolling back
 
-- **Update:** Unraid's Docker tab shows "update ready" when a new version is published; click *apply update*. Server admins can also turn on Settings → Server → "Tell me when an update is available" (checks GitHub once a day; off by default).
+- **Update:** every push to `main` that passes the tests publishes a new `latest` image (version tags like `v0.2.0` do too). Unraid's Docker tab then shows "update ready" on Astris; click *apply update*. Server admins can also turn on Settings → Server → "Tell me when an update is available" (checks GitHub once a day; off by default).
 - **Automatic safety net:** when a new version changes the database, a backup is taken first. Daily backups are kept for 14 days (`BACKUP_KEEP`) in `backups/`.
 - **Back up now:** Settings → Server. Backups contain everyone's data, so they're never downloadable through the app: copy them from the AppData folder.
 - **Encrypted backups:** set **Backup passphrase** in the template. Without the passphrase an encrypted backup can't be restored.
