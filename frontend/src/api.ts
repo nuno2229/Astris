@@ -44,7 +44,8 @@ export interface Tx { id: string; account_id: string; posted_on: string; amount:
   running_balance: string | null; category_source: "rule" | "llm" | "user" | "user_rule" | null;
   category_confidence: string | null; needs_review: boolean; editable: boolean; merchant_key: string | null;
   source: "import" | "manual" | "adjustment" | "transfer"; original_amount: string | null; original_currency: string | null;
-  transfer_group: string | null; refund_of?: string | null; split?: boolean; receipt_id?: string | null }
+  transfer_group: string | null; refund_of?: string | null; split?: boolean; receipt_id?: string | null;
+  note?: string | null; tags?: string[] }
 export interface Totals { currency: string; spent: string; received: string; spent_today: string }
 export interface Summary { household_id: string; period_start: string; period_end: string; included: Totals[];
   excluded: Totals[]; accounts_included: number; accounts_excluded: number; recent: Tx[]; needs_review: number;
@@ -102,3 +103,6 @@ export const isWalletMove = (t: Tx) => t.source === "transfer" || (t.category ==
 export interface RefundCandidate { id: string; posted_on: string; amount: string; name: string; category: string | null; account: string }
 export interface CalendarItem { id: string; name: string; amount: string | null; currency: string; direction: "in" | "out";
   cadence: string; every: number; next_date: string | null; calendar: string }
+export interface Payee { key: string; name: string; renamed: boolean; category: string | null; count: number;
+  last_date: string | null; merged: string[] }
+export interface TagCount { tag: string; count: number }

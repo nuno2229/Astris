@@ -118,7 +118,7 @@ def check_for_update(db_factory) -> str | None:
 
 EXPORT_TABLES = ["households", "memberships", "accounts", "household_accounts", "transactions", "import_batches",
                  "recurring_series", "subscriptions", "goals", "goal_contributions", "budgets", "products", "stock_lots",
-                 "shopping_lists", "shopping_items", "favourites", "receipts", "receipt_items", "merchant_rules",
+                 "shopping_lists", "shopping_items", "favourites", "receipts", "receipt_items", "merchant_rules", "payees",
                  "notification_prefs", "fx_rates", "audit_log"]
 
 

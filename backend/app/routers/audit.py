@@ -12,7 +12,7 @@ from app.deps import DB, User, not_found
 
 router = APIRouter(prefix="/api/audit", tags=["audit"])
 
-REVERSIBLE = {"tx.category", "tx.create", "tx.delete", "tx.move_to_wallet", "tx.transfer", "tx.refund", "cash.count", "account.opening",
+REVERSIBLE = {"tx.category", "tx.details", "tx.create", "tx.delete", "tx.move_to_wallet", "tx.transfer", "tx.refund", "cash.count", "account.opening",
               "import.batch", "import.run"}
 
 
@@ -118,6 +118,12 @@ def undo(eid: int, body: UndoIn, user: User, db: DB):
                            {"c": prev["category"], "m": prev.get("merchant"), "u": user.id, "k": rule})
             else:
                 db.execute(text("DELETE FROM merchant_rules WHERE user_id = :u AND merchant_key = :k"), {"u": user.id, "k": rule})
+    elif e.action == "tx.details":
+        cur = db.execute(text("SELECT note, tags FROM transactions WHERE id = :t"), {"t": e.entity_id}).first()
+        if cur is None or cur.note != after.get("note") or list(cur.tags) != after.get("tags"):
+            raise _changed()
+        db.execute(text("UPDATE transactions SET note = :n, tags = CAST(:g AS text[]) WHERE id = :t"),
+                   {"n": before.get("note"), "g": before.get("tags") or [], "t": e.entity_id})
     elif e.action == "tx.create":
         if not db.execute(text("DELETE FROM transactions WHERE id = :t AND source = 'manual'"), {"t": e.entity_id}).rowcount:
             raise _changed()

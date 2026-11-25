@@ -7,8 +7,8 @@ const SOURCE: Record<string, string> = {
 };
 
 /** Bottom sheet to see a transaction and fix its category. Uses <dialog> for focus trapping + Esc. */
-export default function TxSheet({ tx, categories, wallets = [], goals = [], people = [], splitsOn = false, onClose, onSaved, onChanged }: {
-  tx: Tx; categories: string[]; wallets?: Account[]; goals?: { id: string; name: string; currency: string }[];
+export default function TxSheet({ tx, categories, wallets = [], goals = [], people = [], splitsOn = false, knownTags = [], onClose, onSaved, onChanged }: {
+  tx: Tx; categories: string[]; wallets?: Account[]; goals?: { id: string; name: string; currency: string }[]; knownTags?: string[];
   people?: { id: string; name: string }[]; splitsOn?: boolean;
   onClose: () => void; onSaved: (t: Tx, alsoUpdated: number) => void;
   onChanged?: (message: string) => void;
@@ -68,13 +68,16 @@ export default function TxSheet({ tx, categories, wallets = [], goals = [], peop
               <button className="btn primary" disabled={!cat || busy} onClick={save}>Save category</button>
               <button className="btn quiet" onClick={() => ref.current?.close()}>Cancel</button>
             </div>
+            <DetailsEditor tx={tx} known={knownTags} onDone={(m) => { ref.current?.close(); onChanged?.(m); }} />
             <SplitAction tx={tx} categories={categories} people={splitsOn ? people : []} onDone={(m) => { ref.current?.close(); onChanged?.(m); }} />
             <CashActions tx={tx} wallets={wallets} onDone={(m) => { ref.current?.close(); onChanged?.(m); }} />
             <GoalAction tx={tx} goals={goals} onDone={(m) => { ref.current?.close(); onChanged?.(m); }} />
           </>
         ) : (
           <>
-            <p className="muted small">Only the account owner can change this category.</p>
+            {tx.tags?.length ? <div className="chips">{tx.tags.map((g) => <span key={g} className="tag">{g}</span>)}</div> : null}
+            {tx.note && <p className="small" style={{ margin: 0 }}>Note: {tx.note}</p>}
+            <p className="muted small">Only the account owner can change this.</p>
             <button className="btn" onClick={() => ref.current?.close()}>Close</button>
           </>
         )}
@@ -299,6 +302,52 @@ function SplitAction({ tx, categories, people, onDone }: { tx: Tx; categories: s
         <button className="btn primary" disabled={left !== 0} onClick={() => save()}>Save split</button>
         <button className="btn quiet" onClick={() => setEditing(false)}>Cancel</button>
       </div>
+    </div>
+  );
+}
+
+/** Note and tags (E26-01/02). Tags: type and press Enter or comma; tap a tag to remove it. */
+function DetailsEditor({ tx, known, onDone }: { tx: Tx; known: string[]; onDone: (m: string) => void }) {
+  const [note, setNote] = useState(tx.note ?? "");
+  const [tags, setTags] = useState<string[]>(tx.tags ?? []);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const add = (raw: string) => {
+    const t = raw.replace(/,/g, " ").replace(/\s+/g, " ").trim();
+    if (t && !tags.some((x) => x.toLowerCase() === t.toLowerCase())) setTags([...tags, t.slice(0, 30)]);
+    setDraft("");
+  };
+  const changed = note.trim() !== (tx.note ?? "") || tags.join("\u0000") !== (tx.tags ?? []).join("\u0000") || draft.trim() !== "";
+  const save = async () => {
+    setError("");
+    const all = draft.trim() ? [...tags, draft.trim()] : tags;
+    try {
+      await api.patch(`/api/transactions/${tx.id}/details`, { note: note.trim() || null, tags: all });
+      onDone("Note and tags saved.");
+    } catch (e) { setError((e as Error).message); }
+  };
+  const suggestions = known.filter((k) => !tags.some((t) => t.toLowerCase() === k.toLowerCase())
+    && (!draft || k.toLowerCase().includes(draft.toLowerCase()))).slice(0, 6);
+  return (
+    <div className="panel stack" style={{ background: "var(--bg)", gap: 8 }}>
+      <label>Note<textarea value={note} maxLength={1000} rows={2} onChange={(e) => setNote(e.target.value)}
+        placeholder="e.g. birthday present for Mum" /></label>
+      <label htmlFor={`tag-${tx.id}`}>Tags</label>
+      {tags.length > 0 && (
+        <div className="chips">
+          {tags.map((t) => <button key={t} className="chip tag" aria-label={`Remove tag ${t}`} onClick={() => setTags(tags.filter((x) => x !== t))}>{t} ×</button>)}
+        </div>
+      )}
+      <input id={`tag-${tx.id}`} value={draft} maxLength={30} placeholder={tags.length >= 10 ? "Up to 10 tags" : "Add a tag, e.g. Holiday 2026"}
+        disabled={tags.length >= 10} onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); add(draft); } }} />
+      {suggestions.length > 0 && tags.length < 10 && (
+        <div className="chips" aria-label="Tags you've used">
+          {suggestions.map((k) => <button key={k} className="chip" onClick={() => add(k)}>+ {k}</button>)}
+        </div>
+      )}
+      {error && <div className="error" role="alert">{error}</div>}
+      <button className="btn" style={{ alignSelf: "flex-start" }} disabled={!changed} onClick={save}>Save note and tags</button>
     </div>
   );
 }

@@ -47,7 +47,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body { font: 400 16px/1.5 var(--font-body); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--accent); text-underline-offset: 3px; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 8px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -186,9 +186,9 @@ details.table-view tr + tr td { border-top: 1px solid var(--line); }
 .iconbtn svg { width: 22px; height: 22px; }
 .iconbtn[aria-current="page"] { color: var(--accent); }
 
-input, select { width: 100%; min-height: 48px; padding: 11px 14px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--bg); }
-input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
-input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; border-color: transparent; }
+input, select, textarea { width: 100%; min-height: 48px; padding: 11px 14px; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--bg); }
+input::placeholder, textarea::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; border-color: transparent; }
 label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); font-weight: 500; }
 .check { display: flex; gap: 12px; align-items: flex-start; color: var(--text); font-size: 15px; font-weight: 400; }
 .check input { width: 22px; height: 22px; min-height: 0; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
@@ -240,6 +240,12 @@ dialog.sheet::backdrop { background: rgb(5 8 20 / 0.55); }
 .chip { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent;
   cursor: pointer; font-size: 14px; font-weight: 500; }
 .chip[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
+/* tags (E26-02): small pills in lists, removable chips in the sheet */
+.tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line);
+  font-size: 12px; line-height: 18px; color: var(--ink, inherit); }
+.chip.tag { font-size: 14px; line-height: normal; padding: 0 14px; }
+.list .meta.tags { display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+.list .meta.tags .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* version: bottom of the side panel on desktop; phones see it in Settings > About */
 .bottomnav .version { display: none; }
@@ -336,3 +342,4 @@ table.compare tr.best-row td:first-child { font-weight: 600; }
 .spark span.zero { background: var(--surface-2); }
 .linkish { background: none; border: 0; color: inherit; font: inherit; padding: 0 4px; min-width: 24px; min-height: 24px; cursor: pointer; opacity: .75; }
 .linkish:hover, .linkish:focus-visible { opacity: 1; }
+textarea { resize: vertical; min-height: 64px; }

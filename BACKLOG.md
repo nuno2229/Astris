@@ -5,9 +5,9 @@
 
 | | |
 |---|---|
-| **Backlog version** | 0.31 |
+| **Backlog version** | 0.32 |
 | **Spec version** | v0.4 (DRAFT) |
-| **Last updated** | 2026-11-07 |
+| **Last updated** | 2026-11-25 |
 | **Owner** | PO |
 
 ## How this document works
@@ -259,6 +259,17 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 - [x] **E25-01** Net worth over time: all accounts, savers and pots, month by month (P-15) — `Review` (Insights → Net worth: accounts in the household's totals, end of each month for 24 months; statement balances where available, otherwise starting balance plus moves; cards count as owed; converted to your home currency; change this month and over a year; table view)
 - [x] **E25-04** Receipts and bank lines are never counted twice (PO 2026-11-09) — `Review` (totals only ever come from bank lines; a receipt links to its payment and its split adds up to that payment; receipts scanned before the statement now link themselves when the statement is imported, if there's one clear match, then split; the payment shows it has a receipt)
 
+### E26 · v0.2 ledger and rules (PO 2026-11-25, catch up with Actual Budget / Firefly III, Phase 1) — `In progress`
+*Plan: "Astris feature plan" doc, 2026-11-25. Phase 1 chosen by the PO; Phases 2 to 4 (planning, reports, loans/assets/API) stay in that doc until approved.*
+- [x] **E26-01** Notes on any transaction, searchable (F1-01) — `Review` (owner writes a note on the transaction sheet, up to 1,000 characters; Activity search also matches notes; kept in the change history)
+- [x] **E26-02** Tags, many per transaction (F1-02) — `Review` (up to 10 per transaction, e.g. "Holiday 2026"; same tag in any capitalisation counts as one; Activity filters by tag; household tag list with counts)
+- [x] **E26-03** Payees: rename, merge, default category (F1-03) — `Review` (Activity → Payees: each cleaned merchant with how often and when last seen; rename applies to past and future lines; merge e.g. "amzn mktp" into "amazon", future imports follow, unmerge restores; default category = the remembered rule, applied to lines you didn't set by hand; owner's own accounts only)
+- [ ] **E26-04** Full filter bar: date range, amount range, account, category, tag, payee, uncategorised; save a filter (F1-04) — `Todo`
+- [ ] **E26-05** Bulk edit: pick many rows, set category, tag or payee (F1-05) — `Todo`
+- [ ] **E26-06** Category groups and rename or merge a category across history (F1-06) — `Todo`
+- [ ] **E26-07** Rule engine: conditions on payee, description, amount, account, date; actions set category, payee, tag, note, transfer; preview then apply to past rows; learned rules become editable rules (F1-07) — `Todo`
+- [ ] **E26-08** Reconcile an account: cleared flag, statement balance, difference, lock reconciled rows (F1-08) — `Todo`
+
 ### E20 · Recipe integrations — **Low** · `Todo` · §19, §25.17
 - [ ] **E20-01** Cookidoo via `miaucl/cookidoo-api` (OAuth2 PKCE, `.env` creds): meal plan → shopping list; ingredients vs pantry; "cook this week" widget
 - [x] **E20-02** Mealie (opt-in): meal plans → list and stock suggestions — `Review` (Settings → Mealie address + API token (kept on the server, encrypted with ASTRIS_KEY, never shown again); Home → Cooking this week: ingredients checked against the pantry, missing ones to the shared list in one tap; read-only towards Mealie; v1 and v2 APIs. Not built: deducting ingredients from stock after cooking (no reliable "cooked" signal from Mealie))
@@ -329,6 +340,7 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 
 | Date | Version | Change |
 |---|---|---|
+| 2026-11-25 | 0.32 | PO chose Phase 1 of the feature plan (ledger and rules) → new epic E26. Built E26-01 notes, E26-02 tags, E26-03 payees. |
 | 2026-11-09 | 0.31 | v0.1.7 confirmed running on Unraid. E25 (net worth, receipt splits, round-ups), receipts never double counted, new logo, README rewrite → v0.1.8. |
 | 2026-11-09 | 0.30 | P-14 rejected; P-15, P-16, P-18 approved (E25). E20-02 Mealie built. All-in-one Unraid fixes. |
 | 2026-11-08 | 0.29 | E24 built: P-1, P-2, P-3/4, P-6, P-7, P-10, P-13, G-5, G-6, G-8, G-9, G-13, G-14, G-15, G-16 (all Review). Real AMEX/Chase statements tuned (G-12). G-17 scraping and G-2 still open. |

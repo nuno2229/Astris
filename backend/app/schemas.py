@@ -143,6 +143,8 @@ class TransactionOut(BaseModel):
     refund_of: UUID | None = None
     split: bool = False
     receipt_id: UUID | None = None   # the scanned receipt linked to this payment, if any
+    note: str | None = None          # the owner's own note (E26-01)
+    tags: list[str] = []             # e.g. "Holiday 2026" (E26-02)
 
 
 class ManualTxIn(BaseModel):
@@ -163,6 +165,12 @@ class TransactionUpdate(BaseModel):
     merchant: str | None = Field(default=None, max_length=60)
     remember: bool = True
     reason: str | None = Field(default=None, max_length=300)   # "why", for the change history (E10)
+
+
+class TransactionDetails(BaseModel):
+    """Note and tags (E26-01/02). Leave a field out to keep it; note null or "" clears it."""
+    note: str | None = Field(default=None, max_length=1000)
+    tags: list[str] | None = Field(default=None, max_length=10)
 
 
 class TransactionUpdated(BaseModel):

@@ -15,7 +15,7 @@ from app.importers.base import ImportError_, assign_fingerprints, check_amount
 from app.importers.detect import parse_statement
 from app.routers.accounts import require_own_account
 from app.routers.households import my_role
-from app.schemas import ImportResult, ManualTxIn, MoveToWalletIn, TransactionOut, TransactionUpdate, TransactionUpdated
+from app.schemas import ImportResult, ManualTxIn, MoveToWalletIn, TransactionDetails, TransactionOut, TransactionUpdate, TransactionUpdated
 from app.categorise import rules as cat_rules
 from app.categorise.service import apply_rules, correct
 from app import audit
@@ -31,7 +31,7 @@ _TX_COLS = "t.id, t.account_id, t.posted_on, t.amount, t.currency, t.description
            "t.needs_review, (a.owner_user_id = app_uid()) AS editable, t.merchant_key, t.source, " \
            "t.original_amount, t.original_currency, t.transfer_group, t.refund_of, " \
            "EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id) AS split, " \
-           "(SELECT r.id FROM receipts r WHERE r.transaction_id = t.id LIMIT 1) AS receipt_id"
+           "(SELECT r.id FROM receipts r WHERE r.transaction_id = t.id LIMIT 1) AS receipt_id, t.note, t.tags"
 
 
 def parse_checked(filename: str, raw: bytes, options: dict | None = None):
@@ -150,8 +150,11 @@ def household_transactions(hid: UUID, user: User, db: DB,
                            review: bool = False,
                            category: Annotated[str | None, Query(max_length=50)] = None,
                            limit: Annotated[int, Query(ge=1, le=500)] = 100,
-                           offset: Annotated[int, Query(ge=0)] = 0):
-    """All transactions on accounts shared into this household (include AND hide — attribution never strips access)."""
+                           offset: Annotated[int, Query(ge=0)] = 0,
+                           tag: Annotated[str | None, Query(max_length=30)] = None,
+                           payee: Annotated[str | None, Query(max_length=100)] = None):
+    """All transactions on accounts shared into this household (include AND hide — attribution never strips access).
+    q also searches notes (E26-01); tag matches in any capitalisation (E26-02); payee = a merchant key (E26-03)."""
     my_role(db, hid)
     rows = db.execute(text(f"""
         SELECT {_TX_COLS} FROM transactions t
@@ -159,11 +162,14 @@ def household_transactions(hid: UUID, user: User, db: DB,
           JOIN accounts a ON a.id = t.account_id
           JOIN household_people ow ON ow.household_id = :h AND ow.user_id = a.owner_user_id
          WHERE (CAST(:q AS text) IS NULL OR t.description ILIKE '%' || CAST(:q AS text) || '%'
-                OR t.merchant ILIKE '%' || CAST(:q AS text) || '%')
+                OR t.merchant ILIKE '%' || CAST(:q AS text) || '%' OR t.note ILIKE '%' || CAST(:q AS text) || '%')
            AND (NOT :review OR t.needs_review)
            AND (CAST(:cat AS text) IS NULL OR t.category = CAST(:cat AS text))
+           AND (CAST(:tag AS text) IS NULL OR EXISTS (SELECT 1 FROM unnest(t.tags) x WHERE lower(x) = lower(CAST(:tag AS text))))
+           AND (CAST(:payee AS text) IS NULL OR t.merchant_key = CAST(:payee AS text))
          ORDER BY t.posted_on DESC, t.created_at DESC LIMIT :l OFFSET :o"""),
-        {"h": hid, "q": q, "review": review, "cat": category, "l": limit, "o": offset})
+        {"h": hid, "q": q, "review": review, "cat": category, "l": limit, "o": offset,
+         "tag": (tag or "").strip() or None, "payee": payee})
     return [TransactionOut(**r._mapping) for r in rows]
 
 
@@ -243,7 +249,7 @@ def household_summary(hid: UUID, user: User, db: DB,
           JOIN household_people ow ON ow.household_id = :h AND ow.user_id = a.owner_user_id
          WHERE t.posted_on >= :s AND t.posted_on < :e AND (t.amount < 0 OR t.refund_of IS NOT NULL) AND t.transfer_group IS NULL
          GROUP BY t.currency, t.posted_on ORDER BY t.posted_on"""), {"h": hid, "s": start, "e": end}).all()
-    recent = household_transactions(hid, user, db, None, False, None, 12, 0)
+    recent = household_transactions(hid, user, db, None, False, None, 12, 0, None, None)
     rec = household_recurring(db, hid)
     review_count = db.execute(text("""
         SELECT count(*) FROM transactions t
@@ -337,6 +343,54 @@ def update_transaction(tid: UUID, body: TransactionUpdate, user: User, db: DB):
     tx = db.execute(text(f"SELECT {_TX_COLS} FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.id = :t"),
                     {"t": tid}).one()
     return TransactionUpdated(transaction=TransactionOut(**tx._mapping), also_updated=n)
+
+
+def clean_tags(tags: list[str]) -> list[str]:
+    """Trim, squash spaces, drop empties and repeats in any capitalisation (the first spelling wins)."""
+    out, seen = [], set()
+    for t in tags:
+        t = " ".join(str(t).replace(",", " ").split())
+        if not t:
+            continue
+        if len(t) > 30:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Keep each tag to 30 characters")
+        if t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    if len(out) > 10:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Up to 10 tags per transaction")
+    return out
+
+
+@router.patch("/transactions/{tid}/details", response_model=TransactionOut)
+def update_details(tid: UUID, body: TransactionDetails, user: User, db: DB):
+    """Note and tags (E26-01/02). Account owner only, like every other change to a transaction."""
+    row = _own_tx(db, user, tid)
+    sent = body.model_fields_set
+    note = (body.note or "").strip() or None if "note" in sent else row.note
+    tags = clean_tags(body.tags or []) if "tags" in sent else list(row.tags)
+    if note == row.note and tags == list(row.tags):
+        return _tx_out(db, tid)
+    db.execute(text("UPDATE transactions SET note = :n, tags = CAST(:g AS text[]) WHERE id = :t"), {"n": note, "g": tags, "t": tid})
+    what = " and ".join(w for w, changed in (("note", note != row.note), ("tags", tags != list(row.tags))) if changed)
+    audit.log(db, user.id, "tx.details", "transaction", f"{row.merchant or row.description}: changed {what}",
+              entity_id=tid, account_id=row.account_id,
+              before={"note": row.note, "tags": list(row.tags)}, after={"note": note, "tags": tags})
+    return _tx_out(db, tid)
+
+
+@router.get("/households/{hid}/tags")
+def household_tags(hid: UUID, user: User, db: DB) -> list[dict]:
+    """Tags in use on this household's transactions, most used first; capitalisation from the latest use."""
+    my_role(db, hid)
+    rows = db.execute(text("""
+        SELECT (array_agg(x ORDER BY t.posted_on DESC))[1] AS tag, count(*) AS count
+          FROM transactions t CROSS JOIN LATERAL unnest(t.tags) x
+          JOIN household_accounts ha ON ha.account_id = t.account_id AND ha.household_id = :h AND (ha.frozen_at IS NULL OR (t.posted_on <= ha.until AND t.created_at <= ha.frozen_at))
+          JOIN accounts a ON a.id = t.account_id
+          JOIN household_people ow ON ow.household_id = :h AND ow.user_id = a.owner_user_id
+         GROUP BY lower(x) ORDER BY count(*) DESC, lower(x) LIMIT 200"""), {"h": hid}).all()
+    return [{"tag": r.tag, "count": r.count} for r in rows]
 
 
 def _own_tx(db: DB, user, tid: UUID):

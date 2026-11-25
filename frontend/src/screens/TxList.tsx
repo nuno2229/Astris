@@ -38,6 +38,12 @@ export default function TxList({ txs, accountNames, empty, onOpen }: {
                       {t.needs_review ? <span className="flag">Needs a category</span> : t.category}
                       {acct && <span className="muted">{(t.category || t.needs_review) ? ", " : ""}{acct}</span>}
                     </div>
+                    {(t.tags?.length || t.note) ? (
+                      <div className="meta tags">
+                        {t.tags?.map((g) => <span key={g} className="tag">{g}</span>)}
+                        {t.note && <span className="muted note">{t.note}</span>}
+                      </div>
+                    ) : null}
                   </div>
                   <div className={"amt" + (n > 0 ? " in" : "")}>
                     {money(n, t.currency, true)}

@@ -20,6 +20,8 @@ def apply_rules(db: Session, owner: UUID, batch_id: UUID | None = None) -> int:
     """Categorise the owner's not-yet-categorised rows with learned rules + dictionary. Fast, offline."""
     learned = {r.merchant_key: r for r in db.execute(
         text("SELECT merchant_key, merchant, category FROM merchant_rules WHERE user_id = :u"), {"u": owner})}
+    from app.routers.payees import overrides
+    names, merged = overrides(db, owner)   # payees you renamed or merged (E26-03)
     rows = db.execute(text("""
         SELECT t.id, t.description, t.amount, t.bank_category FROM transactions t JOIN accounts a ON a.id = t.account_id
          WHERE a.owner_user_id = :u AND t.category_source IS NULL AND NOT t.rules_checked
@@ -27,6 +29,7 @@ def apply_rules(db: Session, owner: UUID, batch_id: UUID | None = None) -> int:
         {"u": owner, "b": str(batch_id) if batch_id else None}).all()
     for r in rows:
         res = rules.categorise(r.description, Decimal(r.amount))
+        res.key = merged.get(res.key, res.key)
         rule = learned.get(res.key)
         if rule:
             vals = dict(cat=rule.category, m=rule.merchant or res.merchant, src="user_rule", conf=Decimal(1), st="done")
@@ -38,6 +41,8 @@ def apply_rules(db: Session, owner: UUID, batch_id: UUID | None = None) -> int:
             vals = dict(cat=rules.from_bank_category(r.bank_category), m=res.merchant, src="rule", conf=Decimal("0.75"), st="pending")
         else:
             vals = dict(cat=None, m=None, src=None, conf=None, st="pending")
+        if res.key in names:
+            vals["m"] = names[res.key]
         db.execute(text("""
             UPDATE transactions SET category = :cat, merchant = :m, merchant_key = :k,
                    category_source = CAST(:src AS category_source), category_confidence = CAST(:conf AS numeric),
@@ -100,11 +105,13 @@ def run_ai_for_owner(db: Session, owner: UUID, limit: int = 60, budget_s: float 
                 lab = labels.get(i)
                 if lab and (r.category_confidence is None or lab.confidence > Decimal(r.category_confidence)):
                     db.execute(text("""
-                        UPDATE transactions SET category = :c, merchant = COALESCE(:m, merchant),
+                        UPDATE transactions SET category = :c,
+                               merchant = COALESCE((SELECT p.name FROM payees p WHERE p.user_id = :u
+                                                       AND p.merchant_key = transactions.merchant_key), :m, merchant),
                                category_source = 'llm', category_confidence = :conf,
                                needs_review = (:conf < :rev), ai_status = 'done'
                          WHERE id = :id AND category_source IS DISTINCT FROM 'user'"""),
-                        {"c": lab.category, "m": lab.merchant, "conf": lab.confidence,
+                        {"c": lab.category, "m": lab.merchant, "conf": lab.confidence, "u": owner,
                          "rev": rules.REVIEW_BELOW, "id": r.id})
                 else:
                     db.execute(text("UPDATE transactions SET ai_status = 'done' WHERE id = :id"), {"id": r.id})

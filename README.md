@@ -10,6 +10,7 @@ Scope and status: [BACKLOG.md](BACKLOG.md). Design: [docs/architecture.md](docs/
 
 - **Statements in, sense out.** Import CSV, OFX, MT940 or PDF statements, or a photo of a paper one (tested with AMEX UK and Chase UK). Duplicates are skipped, balances are checked, and each bank's column layout is remembered.
 - **Categories that sort themselves.** Built-in UK rules, rules learned from your corrections, the bank's own labels (e.g. AMEX) and, if you have one, your local AI. Households can add their own categories.
+- **Your own labels.** Add a note or tags (e.g. "Holiday 2026") to any payment and filter by them. Payees can be renamed, merged ("AMZN MKTP" and "Amazon Prime" become "Amazon") and given a default category; future imports follow.
 - **Counted once, correctly.** Moves between your own accounts (current → savings, card repayments, Chase Saver and pots) are transfers, not spending. Refunds come off what they refund. Payments can be split across categories or people.
 - **Households.** Share an account "in totals" or "separate"; everyone sees only what's shared with them. Settle up who owes whom. When someone leaves, they choose whether their past transactions stay.
 - **Bills and subscriptions.** Regular payments are found automatically, with what's due next, what didn't arrive and price changes. Trials are spotted from £0/£1 card checks. Bills and pay can also come from a calendar file or link.
