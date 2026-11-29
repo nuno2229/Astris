@@ -2,7 +2,10 @@
 Attribution only changes household rollups — never access."""
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, File, HTTPException, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import text
 
 from app import audit
@@ -20,7 +23,7 @@ router = APIRouter(prefix="/api", tags=["accounts"])
 # Bank/card: latest running balance from statements (NULL if none). Cash wallet (E08): starting balance plus
 # every entry since the starting date.
 _ACCOUNT_SELECT = """
-SELECT a.id, a.name, a.type, a.currency, a.owner_user_id, u.display_name AS owner_name,
+SELECT a.id, a.name, a.type, a.currency, a.owner_user_id, u.display_name AS owner_name, a.icon, a.logo_at,
        (a.owner_user_id = :u) AS is_mine,
        -- owner-only settings; and for a former member's kept history (G-9), just the label
        CASE WHEN a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids()) THEN a.institution END AS institution,
@@ -76,18 +79,55 @@ def read_account(aid: UUID, user: User, db: DB):
 
 @router.patch("/accounts/{aid}", response_model=AccountOut)
 def update_account(aid: UUID, body: AccountUpdate, user: User, db: DB):
-    require_own_account(db, user, aid)
+    """Rename an account, change its bank or its icon (owner only)."""
+    acc = require_own_account(db, user, aid)
     fields = body.model_dump(exclude_unset=True)
+    if fields.get("name", "") is None:
+        fields.pop("name")              # a name can't be removed, only changed
     if fields:
         sets = ", ".join(f"{k} = :{k}" for k in fields)  # keys from schema only
         db.execute(text(f"UPDATE accounts SET {sets} WHERE id = :a"), {**fields, "a": aid})
+        before = {k: getattr(acc, k) for k in fields}
+        what = f"Renamed {acc.name} to {fields['name']}" if "name" in fields and fields["name"] != acc.name else f"Updated {acc.name}"
+        audit.log(db, user.id, "account.update", "account", what, entity_id=aid, account_id=aid, before=before, after=fields)
     return get_account(db, user, aid)
 
 
 @router.delete("/accounts/{aid}", status_code=204)
 def delete_account(aid: UUID, user: User, db: DB):
-    require_own_account(db, user, aid)
+    """Delete an account and everything imported into it (owner only). Households it was shared with lose it too."""
+    acc = require_own_account(db, user, aid)
+    n = db.execute(text("SELECT count(*) FROM transactions WHERE account_id = :a"), {"a": aid}).scalar_one()
+    audit.log(db, user.id, "account.delete", "account", f"Deleted account {acc.name} ({n} transactions)",
+              entity_id=aid, before={"name": acc.name, "type": acc.type, "transactions": n})
     db.execute(text("DELETE FROM accounts WHERE id = :a"), {"a": aid})
+
+
+@router.put("/accounts/{aid}/logo", response_model=AccountOut)
+async def set_account_logo(aid: UUID, user: User, db: DB, file: Annotated[UploadFile, File()]):
+    """Upload a logo for the account (e.g. your bank's). Re-drawn as a small PNG."""
+    require_own_account(db, user, aid)
+    from app.logos import MAX_UPLOAD, from_upload
+    png = await run_in_threadpool(from_upload, await file.read(MAX_UPLOAD + 1))
+    db.execute(text("UPDATE accounts SET logo = :l, logo_type = 'image/png', logo_at = clock_timestamp() WHERE id = :a"),
+               {"l": png, "a": aid})
+    return get_account(db, user, aid)
+
+
+@router.delete("/accounts/{aid}/logo", response_model=AccountOut)
+def remove_account_logo(aid: UUID, user: User, db: DB):
+    require_own_account(db, user, aid)
+    db.execute(text("UPDATE accounts SET logo = NULL, logo_type = NULL, logo_at = NULL WHERE id = :a"), {"a": aid})
+    return get_account(db, user, aid)
+
+
+@router.get("/accounts/{aid}/logo")
+def account_logo(aid: UUID, user: User, db: DB):
+    r = db.execute(text("SELECT logo, logo_type FROM accounts WHERE id = :a AND logo IS NOT NULL"), {"a": aid}).first()
+    if r is None:
+        raise not_found("No logo")
+    return Response(bytes(r.logo), media_type=r.logo_type or "image/png",
+                    headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/households/{hid}/accounts", response_model=list[HouseholdAccountOut])
@@ -110,6 +150,8 @@ def share_account(hid: UUID, aid: UUID, body: ShareIn, user: User, db: DB):
                        VALUES (:h, :a, :at)
                        ON CONFLICT (household_id, account_id) DO UPDATE SET attribution = EXCLUDED.attribution"""),
                {"h": hid, "a": aid, "at": body.attribution})
+    from app.categorise.service import requeue_account
+    requeue_account(db, aid)   # that household's AI can now label what was skipped before
     return HouseholdAccountOut(**acc.model_dump(), attribution=body.attribution)
 
 
@@ -226,6 +268,9 @@ def set_ai_choice(aid: UUID, body: AiChoiceIn, user: User, db: DB):
         hid = body.household_id
     db.execute(text("UPDATE accounts SET ai_household_id = :h, ai_off = :off WHERE id = :a"),
                {"h": hid, "off": body.mode == "off", "a": aid})
+    if body.mode != "off":
+        from app.categorise.service import requeue_account
+        requeue_account(db, aid)
     out = _ai_choice(db, aid)
     label = {"auto": "automatic", "off": "off"}.get(body.mode) or next((o.name for o in out.options if o.household_id == hid), "a household")
     audit.log(db, user.id, "account.ai", "account", f"AI labelling for {acc.name}: {label}", entity_id=aid, account_id=aid)

@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 Currency = Field(pattern=r"^[A-Z]{3}$")
 Role = Literal["owner", "admin", "member"]
@@ -91,8 +91,25 @@ class AccountIn(BaseModel):
 
 
 class AccountUpdate(BaseModel):
+    """Leave a field out to keep it. icon null clears it; institution null/"" clears it; name can't be blank."""
     name: str | None = Field(default=None, min_length=1, max_length=100)
     institution: str | None = Field(default=None, max_length=100)
+    icon: str | None = Field(default=None, max_length=16)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("Give the account a name")
+        return v
+
+    @field_validator("institution", "icon")
+    @classmethod
+    def _blank(cls, v: str | None) -> str | None:
+        return (v.strip() or None) if isinstance(v, str) else v
 
 
 class AccountOut(BaseModel):
@@ -109,6 +126,8 @@ class AccountOut(BaseModel):
     opening_date: date | None = None
     ai_household_id: UUID | None = None
     ai_off: bool = False
+    icon: str | None = None          # an emoji the owner picked (v0.2.0)
+    logo_at: datetime | None = None  # set when the owner uploaded a logo: GET /api/accounts/{id}/logo?v=<logo_at>
 
 
 class ShareIn(BaseModel):
@@ -145,6 +164,17 @@ class TransactionOut(BaseModel):
     receipt_id: UUID | None = None   # the scanned receipt linked to this payment, if any
     note: str | None = None          # the owner's own note (E26-01)
     tags: list[str] = []             # e.g. "Holiday 2026" (E26-02)
+    payee_logo: bool = False         # you uploaded a logo for this payee (GET /api/payees/{merchant_key}/logo)
+    brand: str | None = None         # well-known shop (app.brands): built-in badge colour, optional real logo
+    brand_color: str | None = None
+
+    @model_validator(mode="after")
+    def _brand(self):
+        if self.brand is None:
+            from app.brands import BRANDS, brand_for
+            self.brand = brand_for(self.merchant, self.merchant_key)
+            self.brand_color = BRANDS[self.brand][2] if self.brand else None
+        return self
 
 
 class ManualTxIn(BaseModel):

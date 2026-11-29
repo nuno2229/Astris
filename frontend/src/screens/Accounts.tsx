@@ -1,11 +1,12 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Account, api, Household, HouseholdAccount, money } from "../api";
 import type { Ctx } from "../App";
 import CashWallet from "./CashWallet";
+import { ACCOUNT_ICONS, AccountLogo } from "../Logo";
 
 type Share = "none" | "include" | "hide";
 const SHARE_HELP: Record<Share, string> = {
-  none: "Only you can see this account.",
+  none: "Only you can see this account. Its transactions still show in your Activity, but not in household totals.",
   include: "Members can see it, and its spending counts in household totals.",
   hide: "Members can see it, but its spending is shown apart from household totals.",
 };
@@ -77,15 +78,22 @@ export default function Accounts({ ctx, household }: { ctx: Ctx; household: Hous
 function AccountCard({ account: a, household, share, onShare, onChanged }: {
   account: Account; household: Household; share: Share; onShare: (v: Share) => void; onChanged: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
   return (
     <div className="panel stack">
       <div className="acct-head">
-        <div>
-          <div className="acct-name">{a.name}</div>
-          <div className="muted small">{TYPE_LABEL[a.type]} in {a.currency}{a.institution ? ` at ${a.institution}` : ""}</div>
+        <div className="row" style={{ flexWrap: "nowrap", minWidth: 0 }}>
+          <AccountLogo a={a} size={44} />
+          <div style={{ minWidth: 0 }}>
+            <div className="acct-name">{a.name}</div>
+            <div className="muted small">{TYPE_LABEL[a.type]} in {a.currency}{a.institution ? ` at ${a.institution}` : ""}</div>
+          </div>
         </div>
         <div className="acct-bal" title="Latest balance from imported statements">{money(a.balance, a.currency)}</div>
       </div>
+      {a.is_mine && (editing
+        ? <EditAccount a={a} onDone={() => { setEditing(false); onChanged(); }} onCancel={() => setEditing(false)} />
+        : <button className="btn quiet" style={{ justifySelf: "start" }} onClick={() => setEditing(true)}>Edit name, icon or logo</button>)}
       <div>
         <div className="muted small" style={{ marginBottom: 8 }}>Share with {household.name}</div>
         <div className="seg full" role="group" aria-label={`Share ${a.name} with ${household.name}`}>
@@ -206,6 +214,53 @@ function SavingsStart({ a, onChanged }: { a: Account; onChanged: () => void }) {
       </div>
       {error && <div className="error" role="alert">{error}</div>}
       <div className="row"><button className="btn primary">Save</button><button type="button" className="btn quiet" onClick={() => setOpen(false)}>Cancel</button></div>
+    </form>
+  );
+}
+
+/** Rename, bank, icon, logo, delete (v0.2.0). */
+function EditAccount({ a, onDone, onCancel }: { a: Account; onDone: () => void; onCancel: () => void }) {
+  const [name, setName] = useState(a.name);
+  const [bank, setBank] = useState(a.institution ?? "");
+  const [icon, setIcon] = useState<string | null>(a.icon ?? null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const run = async (fn: () => Promise<unknown>) => {
+    setError(""); setBusy(true);
+    try { await fn(); onDone(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  const save = (e: FormEvent) => { e.preventDefault(); run(() => api.patch(`/api/accounts/${a.id}`, { name, institution: bank || null, icon })); };
+  const upload = (f: File) => { const fd = new FormData(); fd.append("file", f); run(() => api.put(`/api/accounts/${a.id}/logo`, fd)); };
+  const remove = () => {
+    const typed = prompt(`Delete ${a.name} and every transaction imported into it? This can't be undone. Type the account name to confirm.`);
+    if (typed === null) return;
+    if (typed.trim() !== a.name.trim()) { setError("The name didn't match, so nothing was deleted."); return; }
+    run(() => api.del(`/api/accounts/${a.id}`));
+  };
+  return (
+    <form className="stack" onSubmit={save} style={{ gap: 12 }}>
+      <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>
+      <label>Bank (optional)<input value={bank} onChange={(e) => setBank(e.target.value)} maxLength={100} /></label>
+      <div className="stack" style={{ gap: 6 }}>
+        <span className="small muted">Icon</span>
+        <div className="icon-grid" role="group" aria-label="Icon">
+          {ACCOUNT_ICONS.map((i) => <button type="button" key={i} aria-pressed={icon === i} onClick={() => setIcon(icon === i ? null : i)}>{i}</button>)}
+        </div>
+      </div>
+      <div className="row">
+        <input ref={fileRef} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif"
+          onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+        <button type="button" className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>{a.logo_at ? "Change logo" : "Upload a logo"}</button>
+        {a.logo_at && <button type="button" className="btn quiet" disabled={busy} onClick={() => run(() => api.del(`/api/accounts/${a.id}/logo`))}>Remove logo</button>}
+      </div>
+      <p className="muted small" style={{ marginTop: -4 }}>A logo replaces the icon. Members you share the account with see it too.</p>
+      {error && <div className="error" role="alert">{error}</div>}
+      <div className="row">
+        <button className="btn primary" disabled={busy || !name.trim()}>Save</button>
+        <button type="button" className="btn quiet" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn danger" style={{ marginLeft: "auto" }} disabled={busy} onClick={remove}>Delete account</button>
+      </div>
     </form>
   );
 }

@@ -1,5 +1,5 @@
 """Statement import into the ledger + transaction lists + dashboard summary (M1)."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -31,7 +31,9 @@ _TX_COLS = "t.id, t.account_id, t.posted_on, t.amount, t.currency, t.description
            "t.needs_review, (a.owner_user_id = app_uid()) AS editable, t.merchant_key, t.source, " \
            "t.original_amount, t.original_currency, t.transfer_group, t.refund_of, " \
            "EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id) AS split, " \
-           "(SELECT r.id FROM receipts r WHERE r.transaction_id = t.id LIMIT 1) AS receipt_id, t.note, t.tags"
+           "(SELECT r.id FROM receipts r WHERE r.transaction_id = t.id LIMIT 1) AS receipt_id, t.note, t.tags, " \
+           "(a.owner_user_id = app_uid() AND EXISTS (SELECT 1 FROM payees p WHERE p.user_id = app_uid() " \
+           "AND p.merchant_key = t.merchant_key AND p.logo IS NOT NULL)) AS payee_logo"
 
 
 def parse_checked(filename: str, raw: bytes, options: dict | None = None):
@@ -93,7 +95,10 @@ def after_import(db: DB, user_id: UUID, account_ids) -> None:
     link_waiting_receipts(db, user_id)    # receipts scanned before this statement: link (never double count) and split                  # money back from a shop: netted off that purchase's category (P-2)
     for aid in set(account_ids):
         detect_recurring(db, user_id, aid)  # regular payments, next due dates, missed/changed amounts (E06)
-    worker.wake()
+    from app.categorise.service import requeue_account
+    for aid in set(account_ids):
+        requeue_account(db, aid)          # rows the AI skipped or failed on before get another look with this import
+    worker.wake()                         # the AI pass picks up the new rows straight after this commit
 
 
 @router.post("/accounts/{aid}/imports", response_model=ImportResult, status_code=201)
@@ -153,15 +158,18 @@ def household_transactions(hid: UUID, user: User, db: DB,
                            offset: Annotated[int, Query(ge=0)] = 0,
                            tag: Annotated[str | None, Query(max_length=30)] = None,
                            payee: Annotated[str | None, Query(max_length=100)] = None):
-    """All transactions on accounts shared into this household (include AND hide — attribution never strips access).
+    """All transactions on accounts shared into this household (include AND hide — attribution never strips access),
+    plus the viewer's own accounts that aren't shared (only the viewer sees those; household totals don't count them).
+    Without this a freshly imported, not-yet-shared account showed nothing anywhere (fixed 2026-11-29).
     q also searches notes (E26-01); tag matches in any capitalisation (E26-02); payee = a merchant key (E26-03)."""
     my_role(db, hid)
     rows = db.execute(text(f"""
         SELECT {_TX_COLS} FROM transactions t
-          JOIN household_accounts ha ON ha.account_id = t.account_id AND ha.household_id = :h AND (ha.frozen_at IS NULL OR (t.posted_on <= ha.until AND t.created_at <= ha.frozen_at))
           JOIN accounts a ON a.id = t.account_id
-          JOIN household_people ow ON ow.household_id = :h AND ow.user_id = a.owner_user_id
-         WHERE (CAST(:q AS text) IS NULL OR t.description ILIKE '%' || CAST(:q AS text) || '%'
+          LEFT JOIN household_accounts ha ON ha.account_id = t.account_id AND ha.household_id = :h AND (ha.frozen_at IS NULL OR (t.posted_on <= ha.until AND t.created_at <= ha.frozen_at))
+          LEFT JOIN household_people ow ON ow.household_id = :h AND ow.user_id = a.owner_user_id
+         WHERE ((ha.account_id IS NOT NULL AND ow.user_id IS NOT NULL) OR a.owner_user_id = app_uid())
+           AND (CAST(:q AS text) IS NULL OR t.description ILIKE '%' || CAST(:q AS text) || '%'
                 OR t.merchant ILIKE '%' || CAST(:q AS text) || '%' OR t.note ILIKE '%' || CAST(:q AS text) || '%')
            AND (NOT :review OR t.needs_review)
            AND (CAST(:cat AS text) IS NULL OR t.category = CAST(:cat AS text))
@@ -481,3 +489,120 @@ def move_to_wallet(tid: UUID, body: MoveToWalletIn, user: User, db: DB):
     audit.log(db, user.id, "tx.move_to_wallet", "transaction", f"Moved {abs(tx.amount)} {tx.account_currency} cash into a wallet",
               entity_id=tid, account_id=tx.account_id, after={"transfer_group": group, "wallet_id": wallet.id})
     return _tx_out(db, tid)
+
+
+# ---------- one transaction in context (v0.2.0 transaction screen) ----------
+
+class MerchantMonth(BaseModel):
+    month: date              # first day of the month
+    total: Decimal           # money out (or in) at this merchant that month, as a positive number
+    count: int
+
+
+class MerchantVisit(BaseModel):
+    id: UUID
+    posted_on: date
+    amount: Decimal
+    account_id: UUID
+    category: str | None
+
+
+class TxInsights(BaseModel):
+    transaction: TransactionOut
+    account_name: str
+    account_type: str
+    account_icon: str | None = None
+    account_logo_at: datetime | None = None
+    merchant_name: str
+    direction: str                     # "out" | "in"
+    currency: str
+    this_month: Decimal
+    last_month: Decimal
+    last_12_months: Decimal
+    all_time: Decimal
+    count: int                         # payments at this merchant (same direction and currency)
+    average: Decimal
+    biggest: Decimal
+    first_seen: date | None
+    days_since_previous: int | None    # since the visit before this one
+    months: list[MerchantMonth]        # last 12 months, oldest first, zero months included
+    recent: list[MerchantVisit]        # other payments here, newest first
+    category_this_month: Decimal | None = None   # all your spending in this category this month
+    share_of_category: Decimal | None = None     # this merchant's part of that, 0..1
+    recurring: dict | None = None      # a regular payment: cadence, expected amount, next date
+
+
+@router.get("/transactions/{tid}/insights", response_model=TxInsights)
+def transaction_insights(tid: UUID, user: User, db: DB):
+    """Everything about one payment: where it came from, and how much you spend at this merchant over time.
+    Only counts transactions you can see (yours, and accounts shared into your households)."""
+    row = db.execute(text(f"""SELECT {_TX_COLS}, a.name AS account_name, a.type AS account_type, a.icon AS account_icon,
+                                     a.logo_at AS account_logo_at
+                                FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.id = :t"""),
+                     {"t": tid}).first()
+    if row is None:
+        raise not_found("Transaction not found")
+    m = dict(row._mapping)
+    acct = {k: m.pop(k) for k in ("account_name", "account_type", "account_icon", "account_logo_at")}
+    tx = TransactionOut(**m)
+    out = tx.amount < 0
+    sign = -1 if out else 1
+    same = """(CASE WHEN CAST(:k AS text) IS NOT NULL THEN t.merchant_key = CAST(:k AS text)
+                    ELSE lower(t.description) = lower(CAST(:desc AS text)) END)
+              AND t.currency = :c AND (CASE WHEN :out THEN t.amount < 0 ELSE t.amount > 0 END)
+              AND t.transfer_group IS NULL"""
+    p = {"k": tx.merchant_key, "desc": tx.description, "c": tx.currency, "out": out, "s": sign, "d": tx.posted_on, "id": tid}
+    today = date.today()
+    month0 = today.replace(day=1)
+    prev0 = (month0 - timedelta(days=1)).replace(day=1)
+    year0 = date(month0.year - 1, month0.month, 1)
+    if month0.month == 12:
+        year0 = date(month0.year, 1, 1)
+    else:
+        year0 = date(month0.year - 1, month0.month + 1, 1)   # 12 months including this one
+    agg = db.execute(text(f"""
+        SELECT COALESCE(sum(t.amount * :s) FILTER (WHERE t.posted_on >= :m0), 0) AS this_month,
+               COALESCE(sum(t.amount * :s) FILTER (WHERE t.posted_on >= :p0 AND t.posted_on < :m0), 0) AS last_month,
+               COALESCE(sum(t.amount * :s) FILTER (WHERE t.posted_on >= :y0), 0) AS last_12_months,
+               COALESCE(sum(t.amount * :s), 0) AS all_time, count(*) AS n,
+               COALESCE(max(t.amount * :s), 0) AS biggest, min(t.posted_on) AS first_seen,
+               (SELECT max(x.posted_on) FROM transactions x WHERE x.id <> :id AND x.posted_on <= :d
+                  AND x.currency = :c AND (CASE WHEN CAST(:k AS text) IS NOT NULL THEN x.merchant_key = CAST(:k AS text)
+                      ELSE lower(x.description) = lower(CAST(:desc AS text)) END)
+                  AND (CASE WHEN :out THEN x.amount < 0 ELSE x.amount > 0 END)) AS prev
+          FROM transactions t WHERE {same}"""), {**p, "m0": month0, "p0": prev0, "y0": year0}).one()
+    months = {r.month: r for r in db.execute(text(f"""
+        SELECT date_trunc('month', t.posted_on)::date AS month, sum(t.amount * :s) AS total, count(*) AS n
+          FROM transactions t WHERE {same} AND t.posted_on >= :y0 GROUP BY 1"""), {**p, "y0": year0})}
+    series, cur = [], year0
+    while cur <= month0:
+        r = months.get(cur)
+        series.append(MerchantMonth(month=cur, total=Decimal(r.total) if r else Decimal(0), count=r.n if r else 0))
+        cur = date(cur.year + (cur.month == 12), cur.month % 12 + 1, 1)
+    series = series[-12:]
+    recent = [MerchantVisit(**r._mapping) for r in db.execute(text(f"""
+        SELECT t.id, t.posted_on, t.amount, t.account_id, t.category FROM transactions t
+         WHERE {same} AND t.id <> :id ORDER BY t.posted_on DESC, t.created_at DESC LIMIT 6"""), p)]
+    cat_total = share = None
+    if tx.category and out:
+        cat_total = Decimal(db.execute(text("""
+            SELECT COALESCE(sum(-t.amount), 0) FROM transactions t JOIN accounts a ON a.id = t.account_id
+             WHERE t.category = :cat AND t.amount < 0 AND t.currency = :c AND t.posted_on >= :m0 AND t.transfer_group IS NULL"""),
+            {"cat": tx.category, "c": tx.currency, "m0": month0}).scalar_one())
+        share = (Decimal(agg.this_month) / cat_total).quantize(Decimal("0.001")) if cat_total > 0 else None
+    rec = None
+    if tx.merchant_key:
+        r = db.execute(text("""SELECT cadence, expected_amount, next_date, status, occurrences FROM recurring_series
+                                WHERE account_id = :a AND merchant_key = :k AND direction = :dir AND status <> 'dismissed'"""),
+                       {"a": tx.account_id, "k": tx.merchant_key, "dir": "out" if out else "in"}).first()
+        if r:
+            rec = {"cadence": r.cadence, "expected_amount": str(r.expected_amount), "next_date": r.next_date.isoformat(),
+                   "status": r.status, "occurrences": r.occurrences}
+    n = agg.n or 0
+    return TxInsights(
+        transaction=tx, **acct, merchant_name=tx.merchant or tx.description, direction="out" if out else "in",
+        currency=tx.currency, this_month=agg.this_month, last_month=agg.last_month, last_12_months=agg.last_12_months,
+        all_time=agg.all_time, count=n, average=(Decimal(agg.all_time) / n).quantize(Decimal("0.01")) if n else Decimal(0),
+        biggest=agg.biggest, first_seen=agg.first_seen,
+        days_since_previous=(tx.posted_on - agg.prev).days if agg.prev else None,
+        months=series, recent=recent, category_this_month=cat_total, share_of_category=share, recurring=rec)

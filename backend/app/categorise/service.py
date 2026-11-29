@@ -78,6 +78,22 @@ def run_ai_for_owner(db: Session, owner: UUID, limit: int = 60, budget_s: float 
          WHERE ha.account_id = ANY(:ids)
          ORDER BY ha.account_id, ha.shared_at"""), {"ids": list({r.account_id for r in rows})}).all()
     cfg = {c.account_id: (c.llm_base_url, c.llm_model, c.llm_allow_internet, c.household_id) for c in cfg_rows}
+    # An account you haven't shared anywhere still gets the AI you set up yourself (2026-11-29): the first household
+    # you own whose AI settings you saved. Never someone else's endpoint for a private account, never if AI is off.
+    unshared = [a for a in {r.account_id for r in rows} if a not in cfg]
+    if unshared:
+        own = db.execute(text("""
+            SELECT hs.household_id, hs.llm_base_url, hs.llm_model, hs.llm_allow_internet
+              FROM memberships m JOIN household_settings hs ON hs.household_id = m.household_id
+                   AND hs.llm_enabled AND hs.llm_base_url IS NOT NULL AND hs.updated_by = :u
+             WHERE m.user_id = :u AND m.role = 'owner' ORDER BY m.joined_at LIMIT 1"""), {"u": owner}).first()
+        if own:
+            eligible = db.execute(text("""
+                SELECT a.id FROM accounts a WHERE a.id = ANY(:ids) AND NOT a.ai_off AND a.ai_household_id IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM household_accounts ha WHERE ha.account_id = a.id)"""),
+                {"ids": unshared}).scalars().all()
+            for a in eligible:
+                cfg[a] = (own.llm_base_url, own.llm_model, own.llm_allow_internet, own.household_id)
 
     groups: dict[tuple, list] = defaultdict(list)
     for r in rows:
@@ -116,6 +132,19 @@ def run_ai_for_owner(db: Session, owner: UUID, limit: int = 60, budget_s: float 
                 else:
                     db.execute(text("UPDATE transactions SET ai_status = 'done' WHERE id = :id"), {"id": r.id})
     return len(rows)
+
+
+def requeue_account(db: Session, account_id: UUID) -> int:
+    """Let the AI look again at rows it skipped (no AI was reachable for this account then) or failed on, e.g. after
+    the account is shared into a household with AI on. Your own choices are never touched."""
+    n = db.execute(text("""UPDATE transactions SET ai_status = 'pending'
+                            WHERE account_id = :a AND ai_status IN ('skipped', 'failed')
+                              AND category_source IS DISTINCT FROM 'user' AND category_source IS DISTINCT FROM 'user_rule'"""),
+                   {"a": account_id}).rowcount
+    if n:
+        from app.categorise.worker import worker
+        worker.wake()
+    return n
 
 
 def correct(db: Session, owner: UUID, tx_id: UUID, category: str, merchant: str | None, remember: bool) -> int:

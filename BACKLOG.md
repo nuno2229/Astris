@@ -340,6 +340,7 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 
 | Date | Version | Change |
 |---|---|---|
+| 2026-11-29 | 0.33 | Fixes from real use → **v0.2.0**: imports into a not-yet-shared account now show in your Activity and Home (only to you); the AI also labels your unshared accounts (with the AI you set up) and re-checks rows it skipped; rename, edit and delete accounts in the app; account icons and logos; shop badges plus opt-in real shop logos (Uses internet, PO 2026-11-29); your own payee pictures; transaction screen redesigned with spend at that merchant (month, 12 months, average, history chart, recent payments). |
 | 2026-11-25 | 0.32 | PO chose Phase 1 of the feature plan (ledger and rules) → new epic E26. Built E26-01 notes, E26-02 tags, E26-03 payees. |
 | 2026-11-09 | 0.31 | v0.1.7 confirmed running on Unraid. E25 (net worth, receipt splits, round-ups), receipts never double counted, new logo, README rewrite → v0.1.8. |
 | 2026-11-09 | 0.30 | P-14 rejected; P-15, P-16, P-18 approved (E25). E20-02 Mealie built. All-in-one Unraid fixes. |

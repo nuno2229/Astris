@@ -22,8 +22,9 @@ export default function Activity({ household, reviewFirst, payee }: { household:
   const [splitsOn, setSplitsOn] = useState(false);
 
   useEffect(() => {
-    api.get<HouseholdAccount[]>(`/api/households/${household.id}/accounts`)
-      .then((a) => setNames(Object.fromEntries(a.map((x) => [x.id, x.name]))));
+    // your own accounts show here too, even before you share them (only you see those)
+    Promise.all([api.get<HouseholdAccount[]>(`/api/households/${household.id}/accounts`), api.get<Account[]>("/api/accounts")])
+      .then(([h, mine]) => setNames(Object.fromEntries([...mine, ...h].map((x) => [x.id, x.name]))));
     api.get<string[]>(`/api/categories?household_id=${household.id}`).then(setCats);
     api.get<Account[]>("/api/accounts").then((a) => setWallets(a.filter((x) => x.type === "cash")));
     api.get<{ id: string; name: string; currency: string }[]>(`/api/households/${household.id}/goals`).then(setGoals);

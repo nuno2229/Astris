@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { isWalletMove, money, Tx } from "../api";
+import { MerchantLogo } from "../Logo";
 
 function dayLabel(iso: string): string {
   const d = new Date(iso + "T00:00:00");
@@ -32,6 +33,7 @@ export default function TxList({ txs, accountNames, empty, onOpen }: {
               const acct = accountNames?.[t.account_id];
               const body = (
                 <>
+                  <MerchantLogo tx={t} size={38} />
                   <div className="main">
                     <div className="title">{t.merchant ?? t.description}</div>
                     <div className="meta">

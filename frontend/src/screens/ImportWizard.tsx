@@ -167,6 +167,8 @@ export default function ImportWizard({ accountId }: { accountId?: string }) {
       {done && (
         <div className="callout stack" style={{ marginTop: 14 }} role="status">
           <strong>Imported {done.rows_new} transaction{done.rows_new === 1 ? "" : "s"} from {done.files} file{done.files === 1 ? "" : "s"}.</strong>
+          {done.rows_new > 0 && <span className="small">They're in Activity now. Known shops already have a category; your AI assistant, if it's
+            switched on in Settings, sorts the rest in the background over the next minute or two.</span>}
           <div className="row"><a className="btn" href="#/activity">See activity</a><button className="btn danger" onClick={() => undo(done.id)}>Undo this import</button></div>
         </div>
       )}

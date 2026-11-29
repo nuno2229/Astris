@@ -1,5 +1,6 @@
 import { MealieSettings } from "./Meals";
 import { FormEvent, useEffect, useState } from "react";
+import { resetMerchantLogos } from "../Logo";
 import { api, Household } from "../api";
 import { getThemePref, setThemePref, ThemePref } from "../theme";
 import Notifications from "./Notifications";
@@ -31,6 +32,7 @@ export default function Settings({ household }: { household: Household }) {
       </div>
       <Notifications />
       <AiSettings household={household} />
+      <MerchantLogos household={household} />
       <MealieSettings household={household} />
       <Rates household={household} />
       <ServerSettings />
@@ -121,6 +123,36 @@ function AiSettings({ household }: { household: Household }) {
         {saved && <div className="ok" role="status">Saved.</div>}
         {!ro && <button className="btn primary" disabled={busy}>Save</button>}
       </form>
+    </>
+  );
+}
+
+/** Real shop logos (v0.2.0): off by default; the owner can let the server ask well-known shops' websites. */
+function MerchantLogos({ household }: { household: Household }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { api.get<{ enabled: boolean }>(`/api/households/${household.id}/settings/merchant-logos`).then((r) => setOn(r.enabled)).catch(() => setOn(null)); }, [household.id]);
+  if (on === null) return null;
+  const owner = household.role === "owner";
+  const toggle = async (enabled: boolean) => {
+    setError("");
+    try { await api.put(`/api/households/${household.id}/settings/merchant-logos`, { enabled }); setOn(enabled); resetMerchantLogos(); }
+    catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <>
+      <h2>Shop logos</h2>
+      <div className="panel stack" style={{ gap: 6 }}>
+        <label className="check">
+          <input type="checkbox" checked={on} disabled={!owner} onChange={(e) => toggle(e.target.checked)} />
+          <span>Show real logos for well-known shops, like Deliveroo or Tesco <span className="pill">Uses internet</span></span>
+        </label>
+        <span className="muted small">
+          Without this, shops get a badge in their own colour. With it, your server fetches each logo once from that shop's own
+          website and keeps it; nothing about you or your payments is sent.{!owner && " Only the household owner can change this."}
+        </span>
+        {error && <div className="error" role="alert">{error}</div>}
+      </div>
     </>
   );
 }

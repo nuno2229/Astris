@@ -62,7 +62,7 @@ Each of these is off until someone turns it on.
 
 ## What uses the internet
 
-Nothing, unless you switch it on: the local AI if it's outside your network, Discord/Telegram, calendar links, Morrisons/Aldi lookups, Open Prices, ECB exchange rates and the update check. Each of these is labelled **Uses internet** where you turn it on. Statements, receipts and photos are read on your server.
+Nothing, unless you switch it on: the local AI if it's outside your network, Discord/Telegram, calendar links, Morrisons/Aldi lookups, Open Prices, ECB exchange rates, shop logos and the update check. Each of these is labelled **Uses internet** where you turn it on. Statements, receipts and photos are read on your server.
 
 ## Updating, backups and rolling back
 
