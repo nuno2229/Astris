@@ -51,8 +51,8 @@ def test_backup_and_restore_round_trip():
     assert r.status_code == 201
     name = r.json()["name"]
     assert b.post("/api/server/backups").status_code == 403
-    # full-database dumps are never downloadable through the app, not even by the admin
-    assert a.get(f"/api/server/backups/{name}").status_code == 404
+    # no plain GET download: the admin downloads only via POST .../download with their password
+    assert a.get(f"/api/server/backups/{name}").status_code in (404, 405)
     assert a.get("/api/server/backups/..%2F..%2Fetc%2Fpasswd").status_code == 404
     assert zipfile.ZipFile(backup.resolve(name)).read("manifest.json")
     # disaster: data changes after the backup
