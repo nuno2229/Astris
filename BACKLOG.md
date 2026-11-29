@@ -5,9 +5,9 @@
 
 | | |
 |---|---|
-| **Backlog version** | 0.34 |
+| **Backlog version** | 0.35 |
 | **Spec version** | v0.4 (DRAFT) |
-| **Last updated** | 2026-11-25 |
+| **Last updated** | 2026-11-29 |
 | **Owner** | PO |
 
 ## How this document works
@@ -270,6 +270,28 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 - [x] **E26-07** Rule engine: conditions on payee, description, amount, account, date; actions set category, payee, tag, note, transfer; preview then apply to past rows; learned rules become editable rules (F1-07) — `Review` (Activity → Rules: preview shows how many lines match and what would change before saving; "apply to past" on demand; enabled rules run on every import after learned rules; lines you set by hand keep their category; learned rules can be changed, forgotten or turned into a full rule)
 - [x] **E26-08** Reconcile an account: cleared flag, statement balance, difference, lock reconciled rows (F1-08) — `Review` (Accounts → Reconcile: tick lines, enter the statement date and closing balance, the difference must be 0.00; reconciled lines can't be deleted or removed by undoing their import until you undo the reconciliation)
 
+### E27 · Catch up with Actual Budget / Firefly III, Phases 2 to 4, plus extras (PO 2026-11-29) — `Todo`
+*From the gap check of 2026-11-29 ("Astris feature plan" doc). Listed in suggested order; items 1 to 4 proposed as v0.4. Not started until the PO says go.*
+- [ ] **E27-01** Scheduled bills and balance forecast: create a scheduled payment from a detected bill or by hand (one-off or repeating, exact or approximate amount, move off weekends), match it to the real line on import; forecast each account and the total 30 to 90 days ahead; warn before an account goes overdrawn (F2-01, F2-02) — `Todo`
+- [ ] **E27-02** Monthly budget grid with rollover: one view per month with budgeted, spent and left per category and group; copy last month or use a 3-month average; unspent money carries over and overspending comes off next month, switchable per category (F2-04, F2-05) — `Todo`
+- [ ] **E27-03** Income vs spending and cash flow report by month, with savings rate (F3-01) — `Todo`
+- [ ] **E27-04** Budget month that starts on payday (e.g. the 25th), used by budgets, insights, round-ups and Home (F2-03) — `Todo`
+- [ ] **E27-05** CSV export of transactions (any filter) and reports; import from Actual Budget, Firefly III and YNAB exports (F3-05) — `Todo`
+- [ ] **E27-06** Report builder and arrangeable dashboard: any date range, group by category, group, tag, payee, account or person; bar, line, table or Sankey; save reports as cards on Home (F3-02, F3-03, F3-04) — `Todo`
+- [ ] **E27-07** Loans, mortgages and asset values: loan accounts with rate, payment and payoff date (payments split into interest and capital); assets with manual valuations (pension, ISA, house, car); both in net worth; debt payoff planner (F4-01, F4-02, F4-03) — `Todo`
+- [ ] **E27-08** API tokens and outgoing webhooks for scripts and Home Assistant (personal tokens with read or read-write scope, revocable; webhooks on import, bill due, budget alert) (F4-04) — `Todo`
+- [ ] **E27-09** Envelope budgeting as an optional mode: income lands in "To assign", give every pound a job, hold money for next month (F2-06) — `Todo`
+- [ ] **E27-10** "Safe to spend until payday" on Home: balance minus bills and budgets still due before the next pay day — `Todo`
+- [ ] **E27-11** Warranty and returns tracker from scanned receipts: return-by and warranty-end dates per item, reminder before they pass — `Todo`
+- [ ] **E27-12** Trip mode: pick dates (and optionally accounts), everything in between is tagged automatically, with a trip total — `Todo`
+- [ ] **E27-13** Year in review: a yearly round-up message and screen (where the money went, biggest changes, goals reached) — `Todo`
+
+### E28 · PO requests of 2026-11-29 — `Todo`
+- [ ] **E28-01** Assistant takes more actions, always asking first: create or change budgets (any kind and period), goals, rules, tags and payee names; schedule a bill; build and save a report ("show me eating out by month this year" → a saved report card). Today it can set a category budget, use or add pantry items, add to a goal and add to the list — `Todo`
+- [ ] **E28-02** Connect to the bank (reverses P-14, PO 2026-11-29): opt-in per account, read-only, transactions pulled a few times a day and fed through the normal import (dedupe, rules, transfers). Provider research 2026-11-29: GoCardless Bank Account Data (the usual free option) closed to new sign-ups in July 2025; **Enable Banking** is the free route for linking your own accounts (personal use, production app on enablebanking.com, https callback needed, consent up to 90 to 180 days then re-confirm, about 4 background fetches a day per bank); paid fallbacks via SimpleFIN-style bridges: Synci (from €2 per connection per month) or BankSync (US$7 per month, up to 5 connections). Uses internet and a third party sees your transactions, so labelled and off by default. Needs Astris reachable over https for the bank's redirect (Tailscale serve or the reverse proxy) — `Todo`
+- [ ] **E28-03** Splash screen: Astris star on the night sky while the app loads, also as the installed PWA's launch screen (iOS startup images, Android manifest colours) — `Todo`
+- [ ] **E28-04** Server admin: see every user and household on the server (name, email, members, accounts, last sign-in, size) and delete a user or a household, with a typed confirmation, a backup taken first and an audit entry; admins see account names and counts, not transactions — `Todo`
+
 ### E20 · Recipe integrations — **Low** · `Todo` · §19, §25.17
 - [x] **E20-01** Cookidoo via `miaucl/cookidoo-api` (OAuth2 PKCE, `.env` creds): meal plan → shopping list; ingredients vs pantry; "cook this week" widget — `Review` (Settings → AI & logos → Cookidoo, owner: email, password (encrypted on the server, never shown again) and country, after ticking that it's an unofficial API; Home → Cooking this week shows Mealie and Cookidoo recipes together, ingredients vs pantry, missing ones to the list; read-only. Built and tested against a stand-in: still to try with the PO's Cookidoo account)
 - [x] **E20-02** Mealie (opt-in): meal plans → list and stock suggestions — `Review` (Settings → Mealie address + API token (kept on the server, encrypted with ASTRIS_KEY, never shown again); Home → Cooking this week: ingredients checked against the pantry, missing ones to the shared list in one tap; read-only towards Mealie; v1 and v2 APIs. Not built: deducting ingredients from stock after cooking (no reliable "cooked" signal from Mealie))
@@ -328,7 +350,7 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 | P-11 | **MVP slice / milestones** (e.g. M1 = auth + households + CSV/OFX import + ledger + basic dashboard on mobile) | The handoff order is long; an early usable release reduces risk | ✅ **Approved 2026-11-05** → see M1 |
 | P-12 | **Tech-stack ADR** (language, DB, frontend, OCR engine, barcode lib) before E02 | Locks foundational choices with PO sign-off | ✅ **Approved 2026-11-05**: Python/FastAPI + React/Vite PWA + PostgreSQL with row-level security → `docs/architecture.md` |
 | P-13 | **Data deletion / account removal** (GDPR-style "delete my data" for a user leaving) | Pairs with G-9 | ✅ **Approved 2026-11-07** → E24-01 |
-| P-14 | **Automatic bank feeds (Open Banking)** via a free UK aggregator (e.g. GoCardless Bank Account Data): transactions arrive daily, no more downloading statements | Biggest time saver; read-only access you grant per bank for 90 days at a time. Uses internet and a third party sees your transactions, so opt-in per account | ❌ **Rejected 2026-11-09** |
+| P-14 | **Automatic bank feeds (Open Banking)** via a free UK aggregator (e.g. GoCardless Bank Account Data): transactions arrive daily, no more downloading statements | Biggest time saver; read-only access you grant per bank for 90 days at a time. Uses internet and a third party sees your transactions, so opt-in per account | ❌ Rejected 2026-11-09; ✅ **Asked for by the PO 2026-11-29** → E28-02 |
 | P-15 | **Net worth over time**: all accounts, savers and pots in one line chart, month by month | Shows the big picture that spending screens don't | ✅ **Approved 2026-11-09** → E25-01 |
 | P-16 | **Split supermarket receipts automatically**: when a scanned receipt is matched to a card payment, split that payment by what was bought (food vs household vs toiletries) | Makes Groceries honest without manual splits | ✅ **Approved 2026-11-09** → E25-02 |
 | P-17 | **Two-step sign-in (authenticator app)** for accounts, required for the server admin | The app holds a household's finances; a password alone is weak if Astris is reachable from outside | ✅ Approved 2026-11-29 (built in v0.3.0) |
@@ -340,6 +362,7 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 
 | Date | Version | Change |
 |---|---|---|
+| 2026-11-29 | 0.35 | PO: gap check items into new epic E27 (Phases 2 to 4 plus extras); E28 PO requests: assistant actions, bank connection (P-14 reversed), splash screen, server admin view of users and households. All Todo. |
 | 2026-11-29 | 0.34 | **v0.3.0**: receipts show a live log of what the server is doing, and photos read far better (enlarged, sharpened, two layouts compared, background words dropped, warehouse-style "code 1x price" lines, OCR slips like "ix" or a Z read as 2; text but no items now gives a draft to fill in instead of an error); History → AI activity (what the AI was asked, what it replied, the categories it picked, the receipt items it read); Insights → Ask AI explains why each category moved (shops, biggest payments, receipt items, works without AI too); Home picks other months and date ranges; Settings in tabs; laptops use the full width (layout tests on 6 phone/tablet/laptop sizes); account logos from the internet (opt-in) and account type can change; data settings (back up, download, restore, delete backups, delete imports, delete household, wipe server, all with typed confirmation); two-step sign-in (P-17); E26-04..08 filter bar, bulk edit, category groups and rename/merge, rule engine, reconcile; E12-06 to Review; E20-01 Cookidoo and E20-03 caching and rate limits. |
 | 2026-11-29 | 0.33 | Fixes from real use → **v0.2.0**: imports into a not-yet-shared account now show in your Activity and Home (only to you); the AI also labels your unshared accounts (with the AI you set up) and re-checks rows it skipped; rename, edit and delete accounts in the app; account icons and logos; shop badges plus opt-in real shop logos (Uses internet, PO 2026-11-29); your own payee pictures; transaction screen redesigned with spend at that merchant (month, 12 months, average, history chart, recent payments). |
 | 2026-11-25 | 0.32 | PO chose Phase 1 of the feature plan (ledger and rules) → new epic E26. Built E26-01 notes, E26-02 tags, E26-03 payees. |
