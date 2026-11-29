@@ -19,23 +19,58 @@ def ocr_available() -> bool:
     return shutil.which("tesseract") is not None
 
 
-def _extract(kind: str, raw: bytes) -> dict:
+def _run(kind: str, raw: bytes, on_note) -> tuple[int, bytes]:
+    """Run the sandboxed worker; its stderr 'NOTE ...' lines are passed to on_note as they happen."""
+    proc = subprocess.Popen([sys.executable, "-I", "-m", "app.importers.extract_worker", kind], cwd=_BACKEND_DIR,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out: list[bytes] = []
+
+    def feed() -> None:
+        try:
+            proc.stdin.write(raw)
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    def notes() -> None:
+        for line in proc.stderr:
+            if line.startswith(b"NOTE ") and on_note:
+                try:
+                    on_note(line[5:].decode("utf-8", "replace").strip())
+                except Exception:
+                    pass
+
+    threads = [threading.Thread(target=feed, daemon=True), threading.Thread(target=notes, daemon=True),
+               threading.Thread(target=lambda: out.append(proc.stdout.read()), daemon=True)]
+    for t in threads:
+        t.start()
+    try:
+        proc.wait(timeout=WORKER_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise
+    for t in threads:
+        t.join(timeout=5)
+    return proc.returncode, (out[0] if out else b"")
+
+
+def _extract(kind: str, raw: bytes, on_note=None) -> dict:
     if not _slots.acquire(timeout=30):
         raise ImportError_("The server is busy reading other statements. Try again in a minute.")
     try:
-        proc = subprocess.run([sys.executable, "-I", "-m", "app.importers.extract_worker", kind],
-                              input=raw, capture_output=True, timeout=WORKER_TIMEOUT_S, cwd=_BACKEND_DIR)
+        code, stdout = _run(kind, raw, on_note)
     except subprocess.TimeoutExpired:
         raise ImportError_("Reading this file took too long. Try a smaller file or a clearer scan.")
     finally:
         _slots.release()
     try:
-        out = json.loads(proc.stdout or b"{}")
+        out = json.loads(stdout or b"{}")
     except ValueError:
         out = {}
     if "error" in out:
         raise ImportError_(out["error"])
-    if proc.returncode != 0 or "lines" not in out:
+    if code != 0 or "lines" not in out:
         raise ImportError_("Couldn't read this file safely (it may be damaged or too complex)")
     return out
 

@@ -69,3 +69,85 @@ def test_meal_plan_pantry_check_and_list(fake_mealie):
 def test_real_client_refuses_the_server_itself():
     with pytest.raises(Exception):
         M.fetch_plan("http://127.0.0.1:8000", "t", False)
+
+
+def test_meal_plans_are_cached_and_refresh_is_rate_limited(fake_mealie):
+    from app import recipe_cache
+    a = make_user("a")
+    hid = create_household(a)
+    a.put(f"/api/households/{hid}/mealie", json={"url": "http://192.168.1.20:9925", "token": "t"})
+    a.get(f"/api/households/{hid}/meals")
+    n = len(fake_mealie)
+    for _ in range(3):
+        a.get(f"/api/households/{hid}/meals")
+    assert len(fake_mealie) == n                                      # cached: no new calls
+    r = a.get(f"/api/households/{hid}/meals?refresh=true").json()
+    assert len(fake_mealie) == n and r["note"] == "Updated less than a minute ago."
+    calls = []
+    v, _, note = recipe_cache.get(("x",), lambda: calls.append(1) or "one", now=1000)
+    assert recipe_cache.get(("x",), lambda: calls.append(1) or "two", refresh=True, now=1000 + 61)[0] == "two" and len(calls) == 2
+
+    def boom():
+        calls.append(1)
+        raise RuntimeError("down")
+    assert recipe_cache.get(("x",), boom, refresh=True, now=1000 + 200)[2].startswith("Showing the last plan")
+    assert recipe_cache.get(("x",), boom, refresh=True, now=1000 + 250)[0] == "two" and len(calls) == 3   # backing off
+
+
+def test_cookidoo_needs_acknowledgement_keeps_password_secret_and_feeds_the_plan(monkeypatch):
+    from app import cookidoo
+    seen = {}
+
+    def fake_week(email, password, country, language, days=7):
+        seen.update(email=email, password=password, country=country)
+        return [{"date": date.today(), "kind": "dinner", "title": "Thermomix risotto",
+                 "ingredients": [{"name": "Arborio rice", "display": "320 g arborio rice"}, {"name": "Onion", "display": "1 onion"}]}]
+    monkeypatch.setattr(cookidoo, "fetch_week", fake_week)
+    a, b = make_user("a"), make_user("b")
+    hid = create_household(a)
+    invite_and_join(a, b, hid)
+    body = {"email": "cook@example.com", "password": "pa55word", "country": "gb", "language": "en-GB"}
+    assert a.put(f"/api/households/{hid}/cookidoo", json=body).status_code == 422          # must acknowledge
+    assert b.put(f"/api/households/{hid}/cookidoo", json={**body, "acknowledge": True}).status_code == 403
+    r = a.put(f"/api/households/{hid}/cookidoo", json={**body, "acknowledge": True}).json()
+    assert r["cookidoo"]["configured"] is True and r["cookidoo"]["email"] == "c***@example.com" and "pa55word" not in str(r)
+    a.post(f"/api/households/{hid}/products", json={"name": "Brown onions", "quantity": 3})
+    m = b.get(f"/api/households/{hid}/meals").json()
+    assert seen == {"email": "cook@example.com", "password": "pa55word", "country": "gb"}
+    assert {i["name"]: i["in_pantry"] for i in m["meals"][0]["ingredients"]} == {"Arborio rice": False, "Onion": True}
+    # change only the country: the saved password is kept; clearing the email disconnects and forgets it
+    a.put(f"/api/households/{hid}/cookidoo", json={"country": "de", "acknowledge": True})
+    b.get(f"/api/households/{hid}/meals")
+    assert seen["password"] == "pa55word" and seen["country"] == "de"
+    r = a.put(f"/api/households/{hid}/cookidoo", json={"email": None}).json()
+    assert r["configured"] is False and r["cookidoo"]["configured"] is False
+
+
+def test_cookidoo_library_path_with_a_stand_in(monkeypatch):
+    """Runs our real fetch_week against a stand-in Cookidoo client (the real one needs a Cookidoo account)."""
+    import cookidoo_api
+    from types import SimpleNamespace as NS
+    from app import cookidoo
+
+    class Fake:
+        def __init__(self, session, cfg):
+            self.cfg = cfg
+
+        async def login(self):
+            if self.cfg.password != "right":
+                raise cookidoo_api.CookidooAuthException("bad")
+
+        async def get_recipes_in_calendar_week(self, d):
+            return [NS(id=date.today().isoformat(), recipes=[NS(id="r1", name="Pasta")])]
+
+        async def get_recipe_details(self, rid):
+            return NS(ingredients=[NS(name="Pasta", description="400 g pasta"), NS(name="", description="ignored")])
+
+    async def opts(country=None, language=None):
+        return [cookidoo_api.CookidooLocalizationConfig(country_code=country or "gb", language="en-GB", url="https://cookidoo.co.uk/foundation/en-GB")]
+    monkeypatch.setattr(cookidoo_api, "Cookidoo", Fake)
+    monkeypatch.setattr(cookidoo_api, "get_localization_options", opts)
+    week = cookidoo.fetch_week("e@x.com", "right", "gb", "en-GB", 7)
+    assert [(m["title"], [i["display"] for i in m["ingredients"]]) for m in week][0] == ("Pasta", ["400 g pasta"])
+    with pytest.raises(RuntimeError, match="Check the email, password"):
+        cookidoo.fetch_week("e@x.com", "wrong", "gb", "en-GB", 7)

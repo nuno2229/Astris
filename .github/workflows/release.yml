@@ -37,6 +37,20 @@ jobs:
       - name: Frontend build
         working-directory: frontend
         run: npm ci && npm run build
+      - name: Layout tests (phones, tablet, laptops)
+        working-directory: frontend
+        env:
+          DATABASE_URL: postgresql+psycopg://ft_app:ft_app_dev@localhost:5432/finance_tracker_test
+          MIGRATION_DATABASE_URL: postgresql+psycopg://ft_owner:ft_owner_dev@localhost:5432/finance_tracker_test
+          ALLOW_REGISTRATION: "true"
+          COOKIE_SECURE: "false"
+          AI_WORKER: "false"
+          ASTRIS_URL: http://localhost:8000
+        run: |
+          (cd ../backend && alembic upgrade head && nohup uvicorn app.main:app --port 8000 > /tmp/astris.log 2>&1 &)
+          npx playwright install --with-deps chromium
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/api/health && break; sleep 2; done
+          npm run e2e || (tail -50 /tmp/astris.log; exit 1)
   smoke:
     # start the real image the way Unraid does (empty AppData, user 99:100) and check the app answers, before publishing
     needs: test

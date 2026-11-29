@@ -33,7 +33,8 @@ _TX_COLS = "t.id, t.account_id, t.posted_on, t.amount, t.currency, t.description
            "EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id) AS split, " \
            "(SELECT r.id FROM receipts r WHERE r.transaction_id = t.id LIMIT 1) AS receipt_id, t.note, t.tags, " \
            "(a.owner_user_id = app_uid() AND EXISTS (SELECT 1 FROM payees p WHERE p.user_id = app_uid() " \
-           "AND p.merchant_key = t.merchant_key AND p.logo IS NOT NULL)) AS payee_logo"
+           "AND p.merchant_key = t.merchant_key AND p.logo IS NOT NULL)) AS payee_logo, t.cleared, " \
+           "(t.reconciled_at IS NOT NULL) AS reconciled"
 
 
 def parse_checked(filename: str, raw: bytes, options: dict | None = None):
@@ -83,6 +84,8 @@ def save_parsed(db: DB, user_id: UUID, acc, filename: str, parsed, run_id: UUID 
 
 def after_import(db: DB, user_id: UUID, account_ids) -> None:
     apply_rules(db, user_id)              # instant offline categories; the LLM refines in the background
+    from app.rules_engine import run_on_new
+    run_on_new(db, user_id)               # your own rules (E26-07) on the lines this import added
     from app.routers.goals import apply_rules as goal_rules
     goal_rules(db, user_id)               # transfers you said count toward a savings goal (E11)
     from app.pots import link_pots
@@ -130,6 +133,9 @@ async def import_statement(aid: UUID, user: User, db: DB, file: Annotated[Upload
 def undo_import(bid: UUID, user: User, db: DB):
     """Undo a whole import (removes only the rows that import added)."""
     b = db.execute(text("SELECT account_id, filename FROM import_batches WHERE id = :b"), {"b": bid}).first()
+    if b and db.execute(text("SELECT 1 FROM transactions WHERE import_batch_id = :b AND reconciled_at IS NOT NULL LIMIT 1"),
+                        {"b": bid}).first():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Some lines from this import are reconciled. Undo the reconciliation first.")
     n = db.execute(text("DELETE FROM import_batches WHERE id = :b"), {"b": bid}).rowcount
     if not n:
         raise not_found("Import not found")
@@ -157,11 +163,18 @@ def household_transactions(hid: UUID, user: User, db: DB,
                            limit: Annotated[int, Query(ge=1, le=500)] = 100,
                            offset: Annotated[int, Query(ge=0)] = 0,
                            tag: Annotated[str | None, Query(max_length=30)] = None,
-                           payee: Annotated[str | None, Query(max_length=100)] = None):
+                           payee: Annotated[str | None, Query(max_length=100)] = None,
+                           date_from: date | None = None, date_to: date | None = None,
+                           amount_min: Annotated[Decimal | None, Query(ge=0, lt=Decimal("1e9"))] = None,
+                           amount_max: Annotated[Decimal | None, Query(ge=0, lt=Decimal("1e9"))] = None,
+                           direction: Annotated[str | None, Query(pattern="^(in|out)$")] = None,
+                           account: UUID | None = None,
+                           uncategorised: bool = False):
     """All transactions on accounts shared into this household (include AND hide — attribution never strips access),
     plus the viewer's own accounts that aren't shared (only the viewer sees those; household totals don't count them).
     Without this a freshly imported, not-yet-shared account showed nothing anywhere (fixed 2026-11-29).
-    q also searches notes (E26-01); tag matches in any capitalisation (E26-02); payee = a merchant key (E26-03)."""
+    q also searches notes (E26-01); tag matches in any capitalisation (E26-02); payee = a merchant key (E26-03).
+    Filter bar (E26-04): dates (inclusive), size of the amount either way, in/out, one account, uncategorised only."""
     my_role(db, hid)
     rows = db.execute(text(f"""
         SELECT {_TX_COLS} FROM transactions t
@@ -175,9 +188,17 @@ def household_transactions(hid: UUID, user: User, db: DB,
            AND (CAST(:cat AS text) IS NULL OR t.category = CAST(:cat AS text))
            AND (CAST(:tag AS text) IS NULL OR EXISTS (SELECT 1 FROM unnest(t.tags) x WHERE lower(x) = lower(CAST(:tag AS text))))
            AND (CAST(:payee AS text) IS NULL OR t.merchant_key = CAST(:payee AS text))
+           AND (CAST(:df AS date) IS NULL OR t.posted_on >= CAST(:df AS date))
+           AND (CAST(:dt AS date) IS NULL OR t.posted_on <= CAST(:dt AS date))
+           AND (CAST(:amin AS numeric) IS NULL OR abs(t.amount) >= CAST(:amin AS numeric))
+           AND (CAST(:amax AS numeric) IS NULL OR abs(t.amount) <= CAST(:amax AS numeric))
+           AND (CAST(:dir AS text) IS NULL OR (CAST(:dir AS text) = 'in' AND t.amount > 0) OR (CAST(:dir AS text) = 'out' AND t.amount < 0))
+           AND (CAST(:acc AS uuid) IS NULL OR t.account_id = CAST(:acc AS uuid))
+           AND (NOT :unc OR t.category IS NULL)
          ORDER BY t.posted_on DESC, t.created_at DESC LIMIT :l OFFSET :o"""),
         {"h": hid, "q": q, "review": review, "cat": category, "l": limit, "o": offset,
-         "tag": (tag or "").strip() or None, "payee": payee})
+         "tag": (tag or "").strip() or None, "payee": payee, "df": date_from, "dt": date_to, "amin": amount_min,
+         "amax": amount_max, "dir": direction, "acc": account, "unc": uncategorised})
     return [TransactionOut(**r._mapping) for r in rows]
 
 
@@ -226,12 +247,19 @@ class Summary(BaseModel):
 
 @router.get("/households/{hid}/summary", response_model=Summary)
 def household_summary(hid: UUID, user: User, db: DB,
-                      month: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}$")] = None):
+                      month: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}$")] = None,
+                      start: date | None = None, end: date | None = None):
+    """Totals for a month (default: this month) or any date range start..end (both days included, v0.3.0)."""
     my_role(db, hid)
     today = date.today()
-    start = date.fromisoformat(month + "-01") if month else today.replace(day=1)
-    end = (start.replace(year=start.year + 1, month=1) if start.month == 12
-           else start.replace(month=start.month + 1))
+    if start or end:
+        if not (start and end) or end < start or (end - start).days > 3 * 366:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Pick a start and end date, at most 3 years apart")
+        end = end + timedelta(days=1)          # exclusive from here on
+    else:
+        start = date.fromisoformat(month + "-01") if month else today.replace(day=1)
+        end = (start.replace(year=start.year + 1, month=1) if start.month == 12
+               else start.replace(month=start.month + 1))
     rows = db.execute(text("""
         SELECT ha.attribution, t.currency,
                COALESCE(SUM(-t.amount) FILTER (WHERE (t.amount < 0 OR t.refund_of IS NOT NULL)), 0) AS spent,
@@ -451,6 +479,8 @@ def delete_manual(tid: UUID, user: User, db: DB, reason: Annotated[str | None, Q
     row = _own_tx(db, user, tid)
     if row.source not in ("manual", "adjustment"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Imported statement lines can't be deleted. Undo the import instead.")
+    if row.reconciled_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This line is reconciled. Undo the reconciliation first to delete it.")
     snapshot = audit.tx_row(db, tid)
     db.execute(text("DELETE FROM transactions WHERE id = :t"), {"t": tid})
     audit.log(db, user.id, "tx.delete", "transaction", f"Deleted {row.description} ({row.amount} {row.currency})",

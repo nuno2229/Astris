@@ -52,11 +52,22 @@ export function MerchantLogo({ tx, size = 40 }: { tx: Tx; size?: number }) {
 
 const TYPE_ICON: Record<Account["type"], string> = { bank: "🏦", card: "💳", cash: "👛", savings: "🐖" };
 
-export function AccountLogo({ a, size = 40 }: { a: Pick<Account, "id" | "name" | "type" | "icon" | "logo_at">; size?: number }) {
-  const [broken, setBroken] = useState(false);
+/** Account picture: your upload -> your icon -> the bank's real logo (if shop logos are on) -> bank badge -> type icon. */
+export function AccountLogo({ a, size = 40 }: { a: Pick<Account, "id" | "name" | "type" | "icon" | "logo_at" | "brand" | "brand_color" | "institution">; size?: number }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  const [on, setOn] = useState(false);
+  useEffect(() => { if (a.brand) merchantLogosEnabled().then(setOn); }, [a.brand]);
   const style = { width: size, height: size, fontSize: size * 0.5 };
-  if (a.logo_at && !broken) {
-    return <img className="logo" src={`/api/accounts/${a.id}/logo?v=${encodeURIComponent(a.logo_at)}`} alt="" style={style} onError={() => setBroken(true)} />;
+  const own = a.logo_at ? `/api/accounts/${a.id}/logo?v=${encodeURIComponent(a.logo_at)}` : null;
+  const real = !a.icon && on && a.brand && !failed.has(a.brand) ? `/api/merchant-logos/${a.brand}` : null;
+  const src = [own, real].find((u) => u && u !== broken) ?? null;
+  if (src) {
+    return <img className="logo" src={src} alt="" style={style}
+      onError={() => { if (src === real && a.brand) failed.add(a.brand); setBroken(src); }} />;
+  }
+  if (!a.icon && a.brand_color) {
+    return <span className="logo badge" aria-hidden="true" style={{ ...style, fontSize: size * 0.38, background: a.brand_color, color: inkOn(a.brand_color) }}>
+      {initials(a.institution ?? a.name)}</span>;
   }
   return <span className="logo plain" aria-hidden="true" style={style}>{a.icon || TYPE_ICON[a.type]}</span>;
 }

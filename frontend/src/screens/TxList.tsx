@@ -13,8 +13,10 @@ function dayLabel(iso: string): string {
 }
 
 /** Transactions grouped under date headings. Title = clean merchant name when known. */
-export default function TxList({ txs, accountNames, empty, onOpen }: {
+export default function TxList({ txs, accountNames, empty, onOpen, selected, onToggle }: {
   txs: Tx[]; accountNames?: Record<string, string>; empty?: React.ReactNode; onOpen?: (t: Tx) => void;
+  /** Select mode (bulk edit): tapping a row ticks it instead of opening it. Only your own lines can be ticked. */
+  selected?: Set<string>; onToggle?: (t: Tx) => void;
 }) {
   if (!txs.length) return <>{empty ?? <div className="empty"><strong>Nothing here yet</strong>Import a statement from Accounts to see transactions.</div>}</>;
   const groups: [string, Tx[]][] = [];
@@ -31,8 +33,11 @@ export default function TxList({ txs, accountNames, empty, onOpen }: {
             {items.map((t) => {
               const n = Number(t.amount);
               const acct = accountNames?.[t.account_id];
+              const picking = !!selected && !!onToggle;
               const body = (
                 <>
+                  {picking && <span className={"tick" + (selected!.has(t.id) ? " on" : "") + (t.editable ? "" : " off")} aria-hidden="true">
+                    {selected!.has(t.id) ? "✓" : ""}</span>}
                   <MerchantLogo tx={t} size={38} />
                   <div className="main">
                     <div className="title">{t.merchant ?? t.description}</div>
@@ -58,8 +63,11 @@ export default function TxList({ txs, accountNames, empty, onOpen }: {
                 </>
               );
               return (
-                <li key={t.id} className={onOpen ? "tap" : undefined}>
-                  {onOpen ? <button className="rowbtn" onClick={() => onOpen(t)}>{body}</button> : body}
+                <li key={t.id} className={onOpen || picking ? "tap" : undefined}>
+                  {picking
+                    ? <button className="rowbtn" role="checkbox" aria-checked={selected!.has(t.id)} disabled={!t.editable}
+                        title={t.editable ? undefined : "Only the account owner can change this"} onClick={() => onToggle!(t)}>{body}</button>
+                    : onOpen ? <button className="rowbtn" onClick={() => onOpen(t)}>{body}</button> : body}
                 </li>
               );
             })}

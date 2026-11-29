@@ -177,3 +177,20 @@ def test_learned_rules_are_private(owner_engine):
 def test_dictionary(desc, cat):
     from app.categorise.rules import categorise
     assert categorise(desc, Decimal("-5")).category == cat
+
+
+def test_ai_log_shows_what_the_categoriser_was_asked_and_decided(fake_llm):
+    a, hid, acc = setup_household(fake_llm["url"])
+    fake_llm["reply"] = lambda txs: {"results": [{"i": t["i"], "merchant": "Zorblax", "category": "Shopping", "confidence": 0.93}
+                                                 for t in txs if "ZORBLAX" in t["description"]]}
+    upload(a, acc, "s.csv", CSV)
+    worker.run_once()
+    rows = a.get("/api/me/ai-log?kind=categorise").json()
+    assert len(rows) == 1 and rows[0]["summary"].startswith("Categorised 1 of")
+    d = a.get(f"/api/me/ai-log/{rows[0]['id']}").json()
+    assert "ZORBLAX GADGETS 77" in d["asked"] and '"Shopping"' in d["replied"]
+    assert d["result"]["transactions"] == [{"description": "ZORBLAX GADGETS 77", "amount": d["result"]["transactions"][0]["amount"],
+                                            "category": "Shopping", "merchant": "Zorblax", "confidence": "0.930", "used": True}]
+    fake_llm["status"] = 500
+    a2 = make_user("other")
+    assert a2.get("/api/me/ai-log").json() == []

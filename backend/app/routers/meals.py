@@ -1,4 +1,4 @@
-"""Mealie meal plans (E20-02, opt-in). Reads this week's plan from your Mealie server, checks each recipe's
+"""Mealie (E20-02) and Cookidoo (E20-01) meal plans, opt-in. Reads this week's plan from your Mealie server, checks each recipe's
 ingredients against the pantry and puts what's missing on the shared shopping list. Read-only towards Mealie.
 The API token is kept server-side (encrypted at rest with ASTRIS_KEY) and never sent back to the app."""
 import json
@@ -49,6 +49,14 @@ class Meal(BaseModel):
     ingredients: list[Ingredient] = []
 
 
+class CookidooOut(BaseModel):
+    configured: bool = False
+    available: bool = True          # the library is installed on this server
+    email: str | None = None        # shown masked, e.g. n***@gmail.com
+    country: str | None = None
+    language: str | None = None
+
+
 class MealsOut(BaseModel):
     configured: bool
     can_edit: bool
@@ -56,6 +64,17 @@ class MealsOut(BaseModel):
     allow_internet: bool = False
     meals: list[Meal] = []
     error: str | None = None
+    cookidoo: CookidooOut = CookidooOut()
+    note: str | None = None          # e.g. "Updated less than a minute ago" (E20-03)
+    fetched_at: float | None = None
+
+
+class CookidooIn(BaseModel):
+    email: str | None = Field(default=None, max_length=200)          # null = disconnect; left out = keep
+    password: str | None = Field(default=None, max_length=500)       # omitted = keep the saved one
+    country: str = Field(default="gb", pattern=r"^[a-z]{2}$")
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2}(-[A-Z]{2})?$")
+    acknowledge: bool = False                                        # "this is unofficial and may break"
 
 
 class ToListIn(BaseModel):
@@ -63,8 +82,23 @@ class ToListIn(BaseModel):
 
 
 def _cfg(db: Session, hid: UUID):
-    return db.execute(text("SELECT mealie_url, mealie_token, mealie_allow_internet FROM household_settings WHERE household_id = :h"),
-                      {"h": hid}).first()
+    return db.execute(text("""SELECT mealie_url, mealie_token, mealie_allow_internet, cookidoo_email, cookidoo_password,
+                                     cookidoo_country, cookidoo_language, cookidoo_ack_at
+                                FROM household_settings WHERE household_id = :h"""), {"h": hid}).first()
+
+
+def _mask(email: str | None) -> str | None:
+    if not email or "@" not in email:
+        return None
+    user, dom = email.split("@", 1)
+    return f"{user[:1]}***@{dom}"
+
+
+def _cookidoo_out(c) -> CookidooOut:
+    from app import cookidoo
+    on = bool(c and c.cookidoo_email and c.cookidoo_password and c.cookidoo_ack_at)
+    return CookidooOut(configured=on, available=cookidoo.available(), email=_mask(c.cookidoo_email) if on else None,
+                       country=c.cookidoo_country if c else None, language=c.cookidoo_language if c else None)
 
 
 def _get(base: str, token: str, path: str, allow_internet: bool) -> dict | list:
@@ -153,22 +187,85 @@ def _in_pantry(name: str, keys: set[str]) -> bool:
 
 
 @router.get("/households/{hid}/meals", response_model=MealsOut)
-async def meals(hid: UUID, user: User, db: DB, days: int = 7):
+async def meals(hid: UUID, user: User, db: DB, days: int = 7, refresh: bool = False):
+    """This week's meals from Mealie and/or Cookidoo, each ingredient checked against the pantry. Cached for 15 minutes
+    and refreshed at most once a minute (E20-03), so opening Home never hammers either service."""
+    from app import recipe_cache
+    from app.crypto import decrypt_text
     role = my_role(db, hid)
     c = _cfg(db, hid)
-    if not c or not c.mealie_url or not c.mealie_token:
-        return MealsOut(configured=False, can_edit=role == "owner", url=c.mealie_url if c else None)
-    from app.crypto import decrypt_text
-    try:
-        plan = await run_in_threadpool(fetch_plan, c.mealie_url, decrypt_text(c.mealie_token, str(hid)), c.mealie_allow_internet,
-                                       max(1, min(days, 14)))
-    except Exception as e:
-        msg = str(e) if isinstance(e, RuntimeError) and "home network" in str(e) else GENERIC
-        return MealsOut(configured=True, can_edit=role == "owner", url=c.mealie_url, allow_internet=c.mealie_allow_internet, error=msg)
+    ck = _cookidoo_out(c)
+    mealie_on = bool(c and c.mealie_url and c.mealie_token)
+    base = dict(can_edit=role == "owner", url=c.mealie_url if c else None, allow_internet=bool(c and c.mealie_allow_internet), cookidoo=ck)
+    if not mealie_on and not ck.configured:
+        return MealsOut(configured=False, **base)
+    days = max(1, min(days, 14))
+    plan, errors, notes, at = [], [], [], None
+    if mealie_on:
+        try:
+            got, at, n = await run_in_threadpool(recipe_cache.get, ("mealie", str(hid), c.mealie_url, days),
+                                                 lambda: fetch_plan(c.mealie_url, decrypt_text(c.mealie_token, str(hid)), c.mealie_allow_internet, days),
+                                                 refresh)
+            plan += got
+            notes += [n] if n else []
+        except Exception as e:
+            errors.append(str(e) if isinstance(e, RuntimeError) and "home network" in str(e) else GENERIC)
+    if ck.configured:
+        from app.cookidoo import fetch_week
+        try:
+            got, at2, n = await run_in_threadpool(recipe_cache.get, ("cookidoo", str(hid), c.cookidoo_email, days),
+                                                  lambda: fetch_week(c.cookidoo_email, decrypt_text(c.cookidoo_password, str(hid)),
+                                                                     c.cookidoo_country or "gb", c.cookidoo_language or "", days),
+                                                  refresh)
+            plan += got
+            at = min(at, at2) if at else at2
+            notes += [n] if n else []
+        except Exception as e:
+            errors.append(str(e) if isinstance(e, RuntimeError) else "Couldn't read your Cookidoo week.")
     keys = _pantry_keys(db, hid)
-    return MealsOut(configured=True, can_edit=role == "owner", url=c.mealie_url, allow_internet=c.mealie_allow_internet,
+    return MealsOut(configured=True, **base, error=" ".join(dict.fromkeys(errors)) or None, note=" ".join(dict.fromkeys(notes)) or None,
+                    fetched_at=at,
                     meals=[Meal(**{**m, "ingredients": [Ingredient(**i, in_pantry=_in_pantry(i["name"], keys)) for i in m["ingredients"]]})
-                           for m in plan])
+                           for m in sorted(plan, key=lambda m: m["date"])])
+
+
+@router.put("/households/{hid}/cookidoo", response_model=MealsOut)
+async def set_cookidoo(hid: UUID, body: CookidooIn, user: User, db: DB):
+    """Connect Cookidoo (owner only). The owner must acknowledge it's an unofficial API; the password is encrypted."""
+    from app import recipe_cache
+    from app.crypto import encrypt_text
+    if my_role(db, hid) != "owner":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the household owner can change this")
+    c = _cfg(db, hid)
+    if "email" not in body.model_fields_set and c and c.cookidoo_email:
+        email = c.cookidoo_email                            # left empty in the form: keep the connected account
+    else:
+        email = (body.email or "").strip().lower() or None
+    if email:
+        if "@" not in email or len(email) < 5:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter the email you sign in to Cookidoo with")
+        if not body.acknowledge:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "Tick the box to confirm you understand Cookidoo has no official API for this")
+        if body.password:
+            pw = encrypt_text(body.password, str(hid))
+        elif c and c.cookidoo_email == email and c.cookidoo_password:
+            pw = c.cookidoo_password
+        else:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter your Cookidoo password")
+    else:
+        pw = None
+    db.execute(text("""INSERT INTO household_settings (household_id, cookidoo_email, cookidoo_password, cookidoo_country,
+                                                       cookidoo_language, cookidoo_ack_at, updated_by)
+                       VALUES (:h, :e, :p, :c, :l, CASE WHEN CAST(:e AS text) IS NULL THEN NULL ELSE now() END, :by)
+                       ON CONFLICT (household_id) DO UPDATE SET cookidoo_email = EXCLUDED.cookidoo_email,
+                           cookidoo_password = EXCLUDED.cookidoo_password, cookidoo_country = EXCLUDED.cookidoo_country,
+                           cookidoo_language = EXCLUDED.cookidoo_language, cookidoo_ack_at = EXCLUDED.cookidoo_ack_at,
+                           updated_by = EXCLUDED.updated_by, updated_at = now()"""),
+               {"h": hid, "e": email, "p": pw, "c": body.country if email else None, "l": body.language if email else None, "by": user.id})
+    recipe_cache.clear(("cookidoo", str(hid)))
+    audit.log(db, user.id, "settings.cookidoo", "household", "Cookidoo connected" if email else "Cookidoo disconnected", household_id=hid)
+    return await meals(hid, user, db)
 
 
 @router.put("/households/{hid}/mealie", response_model=MealsOut)
@@ -190,6 +287,8 @@ async def set_mealie(hid: UUID, body: MealieIn, user: User, db: DB):
                        ON CONFLICT (household_id) DO UPDATE SET mealie_url = EXCLUDED.mealie_url, mealie_token = EXCLUDED.mealie_token,
                            mealie_allow_internet = EXCLUDED.mealie_allow_internet, updated_by = EXCLUDED.updated_by, updated_at = now()"""),
                {"h": hid, "u": body.url, "t": token, "a": body.allow_internet, "by": user.id})
+    from app import recipe_cache
+    recipe_cache.clear(("mealie", str(hid)))
     audit.log(db, user.id, "settings.mealie", "household", "Mealie connected" if body.url else "Mealie disconnected", household_id=hid)
     return await meals(hid, user, db)
 

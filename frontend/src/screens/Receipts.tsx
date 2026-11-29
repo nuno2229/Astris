@@ -12,6 +12,50 @@ const BASIS: Record<string, string> = { "100g": "per 100 g", "100ml": "per 100 m
 /** Unit prices need precision to compare packs: under £1 show pence with one decimal (8.3p), else £x.xx. */
 const unit = (v: string, cur: string) => { const n = Number(v); return cur === "GBP" && n < 1 ? `${(n * 100).toFixed(1)}p` : money(n, cur); };
 
+interface LogLine { log: string; s: number; level?: string }
+
+/** POST and read the server's newline-delimited progress events as they arrive. */
+async function readWithLog(path: string, body: FormData, onLog: (l: LogLine) => void): Promise<{ done: Rec[]; errors: string[] }> {
+  const r = await fetch(path, { method: "POST", body, credentials: "same-origin" });
+  if (!r.ok || !r.body) {
+    const d = await r.json().catch(() => ({})) as { detail?: unknown };
+    throw new Error(typeof d.detail === "string" ? d.detail : r.statusText || "Couldn't read the receipt");
+  }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "", result: { done: Rec[]; errors: string[] } | null = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line);
+      if ("log" in ev) onLog(ev as LogLine);
+      if ("done" in ev) result = ev;
+    }
+    if (done) break;
+  }
+  if (!result) throw new Error("The connection dropped while reading. Check the receipts list, then try again.");
+  return result;
+}
+
+export function ReadLog({ lines, live }: { lines: LogLine[]; live: boolean }) {
+  const end = useRef<HTMLLIElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [lines.length]);
+  return (
+    <ol className="read-log" aria-live="polite" aria-label="What the server is doing">
+      {lines.map((l, i) => (
+        <li key={i} ref={i === lines.length - 1 ? end : undefined}
+          className={(l.level === "error" ? "error" : "") + (live && i === lines.length - 1 ? " live" : "")}>
+          <span className="t">{l.s.toFixed(0)}s</span><span>{l.log}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default function Receipts({ household }: { household: Household }) {
   const [list, setList] = useState<Rec[] | null>(null);
   const [keep, setKeep] = useState(false);
@@ -22,10 +66,16 @@ export default function Receipts({ household }: { household: Household }) {
   const load = () => api.get<Rec[]>(`/api/households/${household.id}/receipts`).then(setList);
   useEffect(() => { load(); }, [household.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [log, setLog] = useState<LogLine[]>([]);
   const upload = async (files: FileList) => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setLog([]);
     const fd = new FormData(); [...files].forEach((f) => fd.append("files", f)); fd.append("keep_original", String(keep));
-    try { const r = await api.post<Rec[]>(`/api/households/${household.id}/receipts`, fd); await load(); if (r[0]) setOpen(r[0].id); }
+    try {
+      const r = await readWithLog(`/api/households/${household.id}/receipts/read`, fd, (l) => setLog((cur) => [...cur, l]));
+      await load();
+      if (r.errors.length) setError(r.errors.join("\n"));
+      if (r.done[0]) setOpen(r.done[0].id);
+    }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); if (file.current) file.current.value = ""; }
   };
@@ -38,7 +88,8 @@ export default function Receipts({ household }: { household: Household }) {
         <label className="check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
           <span>Keep a copy of the photo <span className="muted small">(stored on your server; everyone in {household.name} can see it)</span></span></label>
         <p className="muted small" style={{ margin: 0 }}>Read on your server. You can check every line before it's saved.</p>
-        {error && <div className="error" role="alert">{error}</div>}
+        {log.length > 0 && <ReadLog lines={log} live={busy} />}
+        {error && <div className="error" role="alert" style={{ whiteSpace: "pre-line" }}>{error}</div>}
       </div>
       {list && list.length > 0 && (
         <ul className="list" style={{ marginTop: 14 }}>

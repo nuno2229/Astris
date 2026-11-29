@@ -7,6 +7,8 @@ export default function AuthScreen({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -14,10 +16,13 @@ export default function AuthScreen({ onDone }: { onDone: () => void }) {
     e.preventDefault();
     setBusy(true); setError("");
     try {
-      if (mode === "login") await api.post("/api/auth/login", { email, password });
+      if (mode === "login") await api.post("/api/auth/login", { email, password, code: needCode ? code : undefined });
       else await api.post("/api/auth/register", { email, password, display_name: name });
       onDone();
-    } catch (err) { setError((err as Error).message); }
+    } catch (err) {
+      const m = (err as Error).message;
+      if (m === "code_required") { setNeedCode(true); setError(""); } else setError(m);
+    }
     finally { setBusy(false); }
   };
 
@@ -39,6 +44,13 @@ export default function AuthScreen({ onDone }: { onDone: () => void }) {
             minLength={mode === "register" ? 10 : undefined} autoComplete={mode === "login" ? "current-password" : "new-password"} />
         </label>
         {mode === "register" && <span className="muted small">Use at least 10 characters.</span>}
+        {mode === "login" && needCode && (
+          <label>Code from your authenticator app
+            <input value={code} onChange={(e) => setCode(e.target.value)} required autoFocus inputMode="numeric" autoComplete="one-time-code"
+              maxLength={20} placeholder="123456" />
+            <span className="muted small">Lost your phone? Enter one of your recovery codes instead.</span>
+          </label>
+        )}
         {error && <div className="error" role="alert">{error}</div>}
         <button className="btn primary block" disabled={busy}>{mode === "login" ? "Sign in" : "Create account"}</button>
       </form>

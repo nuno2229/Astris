@@ -178,7 +178,8 @@ SYSTEM = (
 
 def from_llm(text: str, base_url: str, model: str | None, allow_internet: bool) -> Intent | None:
     """Ask the household's local model for an Intent. Any failure or invalid output -> None (rules are used)."""
-    from app.netcheck import is_local_url, origin_only, pinned_request
+    from app.ai_log import chat
+    from app.netcheck import is_local_url, origin_only
     base = origin_only(base_url or "")
     if not base or (not allow_internet and not is_local_url(base)):
         return None
@@ -186,8 +187,7 @@ def from_llm(text: str, base_url: str, model: str | None, allow_internet: bool) 
             "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text[:500]}],
             "response_format": {"type": "json_object", "schema": llm_schema()}}
     try:
-        code, raw = pinned_request(base + "/v1/chat/completions", "POST", json.dumps(body).encode(), timeout=20,
-                                   max_bytes=64 * 1024, headers={"Content-Type": "application/json"})
+        code, raw = chat(base + "/v1/chat/completions", body, timeout=20, max_bytes=64 * 1024)
         if code != 200:
             return None
         d = json.loads(json.loads(raw)["choices"][0]["message"]["content"])

@@ -110,10 +110,14 @@ def run_ai_for_owner(db: Session, owner: UUID, limit: int = 60, budget_s: float 
             chunk = items[k:k + BATCH]
             if time.monotonic() - started > budget_s:
                 break  # rest stays 'pending' for the next round
+            from app import ai_log
             try:
-                labels = label_batch(base, model, allow, [(r.description, Decimal(r.amount)) for r in chunk], categories=cats)
+                with ai_log.capturing() as calls:
+                    labels = label_batch(base, model, allow, [(r.description, Decimal(r.amount)) for r in chunk], categories=cats)
             except LlmError as e:
                 log.warning("LLM batch failed for owner %s: %s", owner, e)
+                ai_log.save(db, "categorise", f"Tried to categorise {len(chunk)} transactions (failed: {e})", calls,
+                            household_id=hid, user_id=owner)
                 db.execute(text("UPDATE transactions SET ai_status = 'failed' WHERE id = ANY(:ids)"),
                            {"ids": [r.id for r in chunk]})
                 continue
@@ -131,6 +135,14 @@ def run_ai_for_owner(db: Session, owner: UUID, limit: int = 60, budget_s: float 
                          "rev": rules.REVIEW_BELOW, "id": r.id})
                 else:
                     db.execute(text("UPDATE transactions SET ai_status = 'done' WHERE id = :id"), {"id": r.id})
+            applied = [{"description": r.description[:80], "amount": str(r.amount), "category": labels[i].category,
+                        "merchant": labels[i].merchant, "confidence": str(labels[i].confidence),
+                        "used": r.category_confidence is None or labels[i].confidence > Decimal(r.category_confidence)}
+                       for i, r in enumerate(chunk) if i in labels]
+            used = sum(1 for a in applied if a["used"])
+            ai_log.save(db, "categorise", f"Categorised {used} of {len(chunk)} transactions", calls,
+                        household_id=hid, user_id=owner, result={"transactions": applied,
+                                                                 "unanswered": len(chunk) - len(applied)})
     return len(rows)
 
 

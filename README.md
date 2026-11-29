@@ -11,15 +11,16 @@ Scope and status: [BACKLOG.md](BACKLOG.md). Design: [docs/architecture.md](docs/
 - **Statements in, sense out.** Import CSV, OFX, MT940 or PDF statements, or a photo of a paper one (tested with AMEX UK and Chase UK). Duplicates are skipped, balances are checked, and each bank's column layout is remembered.
 - **Categories that sort themselves.** Built-in UK rules, rules learned from your corrections, the bank's own labels (e.g. AMEX) and, if you have one, your local AI. Households can add their own categories.
 - **Your own labels.** Add a note or tags (e.g. "Holiday 2026") to any payment and filter by them. Payees can be renamed, merged ("AMZN MKTP" and "Amazon Prime" become "Amazon") and given a default category; future imports follow.
+- **Ledger tools.** Filter by dates, amounts, account, category or tag and save the filter. Select many payments and change them at once. Write your own rules ("if the payee has PureGym, set Health and tag Fitness"), preview what they'd change, apply them to the past and to every import. Group, rename or merge categories across history. Reconcile an account against its statement and lock the lines.
 - **Counted once, correctly.** Moves between your own accounts (current → savings, card repayments, Chase Saver and pots) are transfers, not spending. Refunds come off what they refund. Payments can be split across categories or people.
 - **Households.** Share an account "in totals" or "separate"; everyone sees only what's shared with them. Settle up who owes whom. When someone leaves, they choose whether their past transactions stay.
 - **Bills and subscriptions.** Regular payments are found automatically, with what's due next, what didn't arrive and price changes. Trials are spotted from £0/£1 card checks. Bills and pay can also come from a calendar file or link.
-- **Budgets, goals, insights.** Monthly budgets with warnings. Savings goals that count contributions or follow an account's balance. Insights cover spending vs usual, seasonal months, top shops, net worth over time, and what you go through (e.g. litres of milk a week).
-- **Pantry and shopping.** Scan barcodes (camera or photo), track use-by dates (read from a photo of the pack), get low-stock lists, and share lists that tick back into the pantry. Scanning a receipt gives unit prices, links it to the card payment (never counted twice) and splits that payment by what was bought.
+- **Budgets, goals, insights.** Monthly budgets with warnings, plus daily or weekly limits for a card or a shop (alerts only, nothing is ever blocked). Savings goals that count contributions or follow an account's balance. Insights cover spending vs usual, seasonal months, top shops, net worth over time, and what you go through (e.g. litres of milk a week). **Ask AI** explains why each category went up or down: which shops, which big payments, which receipt items. Home can show any month or date range.
+- **Pantry and shopping.** Scan barcodes (camera or photo), track use-by dates (read from a photo of the pack), get low-stock lists, and share lists that tick back into the pantry. Scanning a receipt gives unit prices, links it to the card payment (never counted twice) and splits that payment by what was bought. While a receipt is read you see each step as it happens.
 - **Prices.** Compare shops from your receipts, prices you send from supermarket websites with one tap, and optional Morrisons/Aldi and Open Prices lookups.
 - **Assistant.** Ask "how much did we spend on groceries this month?" or "add milk to the list". Answers come from your data with sources; actions always ask first.
 - **Messages.** Discord, Telegram or ntfy alerts for renewals, budgets, missed payments and expiring food, plus weekly and monthly round-ups on the day and time you choose.
-- **Looked after.** Daily backups (optionally encrypted) plus one before every upgrade, a tamper-evident history with undo, encryption of the most sensitive stored items, and "delete my account".
+- **Looked after.** Daily backups (optionally encrypted) plus one before every upgrade, a tamper-evident history with undo, a log of everything the AI was asked and answered (History → AI activity), encryption of the most sensitive stored items, two-step sign-in with an authenticator app, and "delete my account".
 
 ## Install on Unraid
 
@@ -52,7 +53,10 @@ Each of these is off until someone turns it on.
 |---|---|---|
 | Local AI (llama.cpp) for categories and the assistant | Settings → AI assistant | Address of your llama.cpp server. Each account owner can pick which household's AI labels their account, or none (Accounts). |
 | Notifications and round-ups | Settings → Notifications | Discord, Telegram or ntfy. Messages say little unless you turn on details. Round-ups: weekly and/or monthly, any day and time. |
-| Meal plans from Mealie | Settings → Meal plans | Address plus an API token. Home then shows **Cooking this week**, with ingredients checked against the pantry. Read-only. |
+| Meal plans from Mealie | Settings → AI & logos | Address plus an API token. Home then shows **Cooking this week**, with ingredients checked against the pantry. Read-only. Cached for 15 minutes. |
+| Meal plans from Cookidoo | Settings → AI & logos | Owner enters their Cookidoo email, password (encrypted on the server) and country, after confirming they understand it's an **unofficial** API that may break. Read-only, at most every 15 minutes. |
+| Shop and bank logos | Settings → AI & logos | Built-in coloured badges always; real logos fetched from the shop's or bank's own website only if you switch this on. |
+| Two-step sign-in | Settings → Security | Any authenticator app; 10 one-time recovery codes. The server admin needs it before using backups and other server settings. |
 | Calendar bills and pay | Bills → All regular payments | Upload an `.ics` file, or add a calendar link. Put the amount in the event title, e.g. "Rent £950". |
 | Settle up | Household → Settle up | Owner turns it on. Split a payment "for" people, record repayments; the receiver confirms. |
 | Send prices from shop websites | Shopping → Prices | Add the **Send price to Astris** button to your bookmarks, then tap it on any Tesco, Sainsbury's, Asda… product page. |
@@ -62,13 +66,14 @@ Each of these is off until someone turns it on.
 
 ## What uses the internet
 
-Nothing, unless you switch it on: the local AI if it's outside your network, Discord/Telegram, calendar links, Morrisons/Aldi lookups, Open Prices, ECB exchange rates, shop logos and the update check. Each of these is labelled **Uses internet** where you turn it on. Statements, receipts and photos are read on your server.
+Nothing, unless you switch it on: the local AI if it's outside your network, Discord/Telegram, calendar links, Morrisons/Aldi lookups, Open Prices, ECB exchange rates, shop and bank logos, Cookidoo, and the update check. Each of these is labelled **Uses internet** where you turn it on. Statements, receipts and photos are read on your server.
 
 ## Updating, backups and rolling back
 
 - **Update:** every push to `main` that passes the tests publishes a new `latest` image (version tags like `v0.2.0` do too). Unraid's Docker tab then shows "update ready" on Astris; click *apply update*. Server admins can also turn on Settings → Server → "Tell me when an update is available" (checks GitHub once a day; off by default).
 - **Automatic safety net:** when a new version changes the database, a backup is taken first. Daily backups are kept for 14 days (`BACKUP_KEEP`) in `backups/`.
-- **Back up now:** Settings → Server. Backups contain everyone's data, so they're never downloadable through the app: copy them from the AppData folder.
+- **Back up, download, restore:** Settings → Data (server admin, with two-step sign-in on). Back up now, download a backup (your password again), restore one (typed **RESTORE**; a backup of the current data is taken first), or delete backups. Backups contain everyone's data. You can also copy them from the AppData folder.
+- **Starting over:** Settings → Data. Delete your imported statements (typed **DELETE**), delete a household (type its name), or wipe the whole server (admin, typed **WIPE**; a backup is taken first).
 - **Encrypted backups:** set **Backup passphrase** in the template. Without the passphrase an encrypted backup can't be restored.
 - **Server admin:** register with the **Admin email** address (it only claims admin while there is none), or assign it from the terminal: `docker exec -it astris python -m app.admin_cli set-admin you@example.com`.
 - **Roll back to an older version:**

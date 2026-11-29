@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Account, api, Household, HouseholdAccount, money } from "../api";
 import type { Ctx } from "../App";
 import CashWallet from "./CashWallet";
+import ReconcileSheet from "./Reconcile";
 import { ACCOUNT_ICONS, AccountLogo } from "../Logo";
 
 type Share = "none" | "include" | "hide";
@@ -43,7 +44,7 @@ export default function Accounts({ ctx, household }: { ctx: Ctx; household: Hous
       <h1>Accounts</h1>
       {error && <div className="error" role="alert">{error}</div>}
       <h2>Yours</h2>
-      <div className="stack">
+      <div className="stack cards">
         {mine.length === 0 && <div className="empty"><strong>No accounts yet</strong>Add your first account, then import a statement from your bank.</div>}
         {mine.map((a) => (
           <AccountCard key={a.id} account={a} household={household} share={shareOf(a.id)}
@@ -79,6 +80,7 @@ function AccountCard({ account: a, household, share, onShare, onChanged }: {
   account: Account; household: Household; share: Share; onShare: (v: Share) => void; onChanged: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
   return (
     <div className="panel stack">
       <div className="acct-head">
@@ -93,7 +95,11 @@ function AccountCard({ account: a, household, share, onShare, onChanged }: {
       </div>
       {a.is_mine && (editing
         ? <EditAccount a={a} onDone={() => { setEditing(false); onChanged(); }} onCancel={() => setEditing(false)} />
-        : <button className="btn quiet" style={{ justifySelf: "start" }} onClick={() => setEditing(true)}>Edit name, icon or logo</button>)}
+        : <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <button className="btn quiet" onClick={() => setEditing(true)}>Edit name, icon or logo</button>
+            {a.type !== "cash" && <button className="btn quiet" onClick={() => setReconciling(true)}>Reconcile</button>}
+          </div>)}
+      {reconciling && <ReconcileSheet a={a} onClose={() => { setReconciling(false); onChanged(); }} />}
       <div>
         <div className="muted small" style={{ marginBottom: 8 }}>Share with {household.name}</div>
         <div className="seg full" role="group" aria-label={`Share ${a.name} with ${household.name}`}>
@@ -223,6 +229,7 @@ function EditAccount({ a, onDone, onCancel }: { a: Account; onDone: () => void; 
   const [name, setName] = useState(a.name);
   const [bank, setBank] = useState(a.institution ?? "");
   const [icon, setIcon] = useState<string | null>(a.icon ?? null);
+  const [type, setType] = useState<Account["type"]>(a.type);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -230,7 +237,7 @@ function EditAccount({ a, onDone, onCancel }: { a: Account; onDone: () => void; 
     setError(""); setBusy(true);
     try { await fn(); onDone(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  const save = (e: FormEvent) => { e.preventDefault(); run(() => api.patch(`/api/accounts/${a.id}`, { name, institution: bank || null, icon })); };
+  const save = (e: FormEvent) => { e.preventDefault(); run(() => api.patch(`/api/accounts/${a.id}`, { name, institution: bank || null, icon, type })); };
   const upload = (f: File) => { const fd = new FormData(); fd.append("file", f); run(() => api.put(`/api/accounts/${a.id}/logo`, fd)); };
   const remove = () => {
     const typed = prompt(`Delete ${a.name} and every transaction imported into it? This can't be undone. Type the account name to confirm.`);
@@ -241,9 +248,15 @@ function EditAccount({ a, onDone, onCancel }: { a: Account; onDone: () => void; 
   return (
     <form className="stack" onSubmit={save} style={{ gap: 12 }}>
       <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>
-      <label>Bank (optional)<input value={bank} onChange={(e) => setBank(e.target.value)} maxLength={100} /></label>
+      <label>Bank (optional)<input value={bank} onChange={(e) => setBank(e.target.value)} maxLength={100} placeholder="e.g. Monzo, Barclays" /></label>
+      <label>Type
+        <select value={type} onChange={(e) => setType(e.target.value as Account["type"])}>
+          <option value="bank">Bank account</option><option value="card">Card</option>
+          <option value="savings">Savings</option><option value="cash">Cash</option>
+        </select>
+      </label>
       <div className="stack" style={{ gap: 6 }}>
-        <span className="small muted">Icon</span>
+        <span className="small muted">Icon <span className="muted">(leave unpicked to use your bank's logo)</span></span>
         <div className="icon-grid" role="group" aria-label="Icon">
           {ACCOUNT_ICONS.map((i) => <button type="button" key={i} aria-pressed={icon === i} onClick={() => setIcon(icon === i ? null : i)}>{i}</button>)}
         </div>

@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from app.categorise.rules import CATEGORIES
-from app.netcheck import is_local_url, origin_only, pinned_request
+from app.ai_log import chat
+from app.netcheck import is_local_url, origin_only
 
 SYSTEM = (
     "You label household bank transactions with a spending category.\n"
@@ -73,9 +74,7 @@ def label_batch(base_url: str, model: str | None, allow_internet: bool,
         "response_format": {"type": "json_object", "schema": schema(cats)},
     }
     try:
-        code, raw = pinned_request(base + "/v1/chat/completions", "POST",
-                                   json.dumps(body).encode(), timeout=timeout, max_bytes=512 * 1024,
-                                   headers={"Content-Type": "application/json"})
+        code, raw = chat(base + "/v1/chat/completions", body, timeout=timeout, max_bytes=512 * 1024)
     except Exception as e:  # network, blocked address, timeout
         raise LlmError(type(e).__name__)
     if code != 200:

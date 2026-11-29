@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| **Backlog version** | 0.32 |
+| **Backlog version** | 0.34 |
 | **Spec version** | v0.4 (DRAFT) |
 | **Last updated** | 2026-11-25 |
 | **Owner** | PO |
@@ -165,7 +165,7 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 - [x] **E12-03** Daily spend summary
 - [x] **E12-04** Shared (household) and personal budgets
 - [x] **E12-05** Recompute when recurring transactions fire
-- [x] **E12-06** Per-card and per-merchant thresholds (daily/weekly/monthly) — **E12b**, `Blocked (D-7)`
+- [x] **E12-06** Per-card and per-merchant thresholds (daily/weekly/monthly) — `Review` (D-7 resolved as alerts only: Budgets → a card, account or shop, daily/weekly/monthly, warn at % or amount; never blocks a payment)
 - [x] **E12-07** UI states plainly that there is no server-side blocking; the app never claims to block (§12)
 
 ### E13 · Consumption analytics — `Review` · §17, §25.13
@@ -264,21 +264,21 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 - [x] **E26-01** Notes on any transaction, searchable (F1-01) — `Review` (owner writes a note on the transaction sheet, up to 1,000 characters; Activity search also matches notes; kept in the change history)
 - [x] **E26-02** Tags, many per transaction (F1-02) — `Review` (up to 10 per transaction, e.g. "Holiday 2026"; same tag in any capitalisation counts as one; Activity filters by tag; household tag list with counts)
 - [x] **E26-03** Payees: rename, merge, default category (F1-03) — `Review` (Activity → Payees: each cleaned merchant with how often and when last seen; rename applies to past and future lines; merge e.g. "amzn mktp" into "amazon", future imports follow, unmerge restores; default category = the remembered rule, applied to lines you didn't set by hand; owner's own accounts only)
-- [ ] **E26-04** Full filter bar: date range, amount range, account, category, tag, payee, uncategorised; save a filter (F1-04) — `Todo`
-- [ ] **E26-05** Bulk edit: pick many rows, set category, tag or payee (F1-05) — `Todo`
-- [ ] **E26-06** Category groups and rename or merge a category across history (F1-06) — `Todo`
-- [ ] **E26-07** Rule engine: conditions on payee, description, amount, account, date; actions set category, payee, tag, note, transfer; preview then apply to past rows; learned rules become editable rules (F1-07) — `Todo`
-- [ ] **E26-08** Reconcile an account: cleared flag, statement balance, difference, lock reconciled rows (F1-08) — `Todo`
+- [x] **E26-04** Full filter bar: date range, amount range, account, category, tag, payee, uncategorised; save a filter (F1-04) — `Review` (Activity → Filters: dates, amount from/to either way, in/out, account, category or "no category yet"; save under a name, saved filters are your own and show as chips)
+- [x] **E26-05** Bulk edit: pick many rows, set category, tag or payee (F1-05) — `Review` (Activity → Select: tick rows or select all, then set a category, add or remove a tag, or set the payee; only your own accounts' lines change, others are counted and left alone; one history entry)
+- [x] **E26-06** Category groups and rename or merge a category across history (F1-06) — `Review` (Household → Organise categories, owners and admins: put categories in groups; rename one, or merge it into another, across every line on accounts shared into the household, their splits, budgets and groups, plus your own learned rules; a built-in category stays offered after a merge)
+- [x] **E26-07** Rule engine: conditions on payee, description, amount, account, date; actions set category, payee, tag, note, transfer; preview then apply to past rows; learned rules become editable rules (F1-07) — `Review` (Activity → Rules: preview shows how many lines match and what would change before saving; "apply to past" on demand; enabled rules run on every import after learned rules; lines you set by hand keep their category; learned rules can be changed, forgotten or turned into a full rule)
+- [x] **E26-08** Reconcile an account: cleared flag, statement balance, difference, lock reconciled rows (F1-08) — `Review` (Accounts → Reconcile: tick lines, enter the statement date and closing balance, the difference must be 0.00; reconciled lines can't be deleted or removed by undoing their import until you undo the reconciliation)
 
 ### E20 · Recipe integrations — **Low** · `Todo` · §19, §25.17
-- [ ] **E20-01** Cookidoo via `miaucl/cookidoo-api` (OAuth2 PKCE, `.env` creds): meal plan → shopping list; ingredients vs pantry; "cook this week" widget
+- [x] **E20-01** Cookidoo via `miaucl/cookidoo-api` (OAuth2 PKCE, `.env` creds): meal plan → shopping list; ingredients vs pantry; "cook this week" widget — `Review` (Settings → AI & logos → Cookidoo, owner: email, password (encrypted on the server, never shown again) and country, after ticking that it's an unofficial API; Home → Cooking this week shows Mealie and Cookidoo recipes together, ingredients vs pantry, missing ones to the list; read-only. Built and tested against a stand-in: still to try with the PO's Cookidoo account)
 - [x] **E20-02** Mealie (opt-in): meal plans → list and stock suggestions — `Review` (Settings → Mealie address + API token (kept on the server, encrypted with ASTRIS_KEY, never shown again); Home → Cooking this week: ingredients checked against the pantry, missing ones to the shared list in one tap; read-only towards Mealie; v1 and v2 APIs. Not built: deducting ingredients from stock after cooking (no reliable "cooked" signal from Mealie))
-- [ ] **E20-03** Rate limiting, aggressive caching and opt-in warnings about reverse-engineered APIs
+- [x] **E20-03** Rate limiting, aggressive caching and opt-in warnings about reverse-engineered APIs — `Review` (Mealie and Cookidoo plans cached 15 minutes per household; "Update" at most once a minute; after a failure the service is left alone for 2 minutes and the last plan is shown; Cookidoo needs an explicit "unofficial API" acknowledgement)
 
 ### E21 · Non-functional targets — `Todo` · §22
 - [x] **E21-01** Cold parse of a 5,000-line PDF under 30 s (PO 2026-11-08) — `Review` (3.8 s on a Mac; enforced by a CI test; text PDFs up to 250 pages)
 - [x] **E21-02** Barcode decode under 1 s offline — `Review` (12 MP photo: ~0.1–0.2 s, ~0.19 s with the CPU slowed 4× like a phone; same decoder iPhones use; still to confirm on the PO's phone)
-- [x] **E21-03** Receipt scan under 15–20 s per image, perceived (batched, with progress) — `Review` (CI test: a 20-line receipt photo through OCR and item reading must finish under 20 s; still to confirm on the PO's Unraid)
+- [x] **E21-03** Receipt scan under 15–20 s per image, perceived (batched, with progress) — `Review` (CI test: a 20-line receipt photo through OCR and item reading must finish under 20 s; v0.3.0: a live log shows each step while it reads; the PO's failing Costco photo now reads 12 items in about 8 s)
 - [x] **E21-04** Indexing by account / date / store / user; performance holds at multi-year scale — `Review` (5 years / 60,000 transactions: every screen under 80 ms; a small import 0.1 s after fixing the rules pass)
 
 ---
@@ -331,7 +331,7 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 | P-14 | **Automatic bank feeds (Open Banking)** via a free UK aggregator (e.g. GoCardless Bank Account Data): transactions arrive daily, no more downloading statements | Biggest time saver; read-only access you grant per bank for 90 days at a time. Uses internet and a third party sees your transactions, so opt-in per account | ❌ **Rejected 2026-11-09** |
 | P-15 | **Net worth over time**: all accounts, savers and pots in one line chart, month by month | Shows the big picture that spending screens don't | ✅ **Approved 2026-11-09** → E25-01 |
 | P-16 | **Split supermarket receipts automatically**: when a scanned receipt is matched to a card payment, split that payment by what was bought (food vs household vs toiletries) | Makes Groceries honest without manual splits | ✅ **Approved 2026-11-09** → E25-02 |
-| P-17 | **Two-step sign-in (authenticator app)** for accounts, required for the server admin | The app holds a household's finances; a password alone is weak if Astris is reachable from outside | Awaiting approval |
+| P-17 | **Two-step sign-in (authenticator app)** for accounts, required for the server admin | The app holds a household's finances; a password alone is weak if Astris is reachable from outside | ✅ Approved 2026-11-29 (built in v0.3.0) |
 | P-18 | **Monthly round-up message** (Discord/Telegram/ntfy): last month vs usual, biggest changes, goal progress | Useful without opening the app; uses the existing notification channels | ✅ **Approved 2026-11-09**, weekly too, any day and time → E25-03 |
 
 ---
@@ -340,6 +340,7 @@ Auth + households/invites + accounts + CSV/OFX import + ledger + basic mobile-fi
 
 | Date | Version | Change |
 |---|---|---|
+| 2026-11-29 | 0.34 | **v0.3.0**: receipts show a live log of what the server is doing, and photos read far better (enlarged, sharpened, two layouts compared, background words dropped, warehouse-style "code 1x price" lines, OCR slips like "ix" or a Z read as 2; text but no items now gives a draft to fill in instead of an error); History → AI activity (what the AI was asked, what it replied, the categories it picked, the receipt items it read); Insights → Ask AI explains why each category moved (shops, biggest payments, receipt items, works without AI too); Home picks other months and date ranges; Settings in tabs; laptops use the full width (layout tests on 6 phone/tablet/laptop sizes); account logos from the internet (opt-in) and account type can change; data settings (back up, download, restore, delete backups, delete imports, delete household, wipe server, all with typed confirmation); two-step sign-in (P-17); E26-04..08 filter bar, bulk edit, category groups and rename/merge, rule engine, reconcile; E12-06 to Review; E20-01 Cookidoo and E20-03 caching and rate limits. |
 | 2026-11-29 | 0.33 | Fixes from real use → **v0.2.0**: imports into a not-yet-shared account now show in your Activity and Home (only to you); the AI also labels your unshared accounts (with the AI you set up) and re-checks rows it skipped; rename, edit and delete accounts in the app; account icons and logos; shop badges plus opt-in real shop logos (Uses internet, PO 2026-11-29); your own payee pictures; transaction screen redesigned with spend at that merchant (month, 12 months, average, history chart, recent payments). |
 | 2026-11-25 | 0.32 | PO chose Phase 1 of the feature plan (ledger and rules) → new epic E26. Built E26-01 notes, E26-02 tags, E26-03 payees. |
 | 2026-11-09 | 0.31 | v0.1.7 confirmed running on Unraid. E25 (net worth, receipt splits, round-ups), receipts never double counted, new logo, README rewrite → v0.1.8. |

@@ -52,6 +52,7 @@ export default function TxSheet({ tx, categories, wallets = [], goals = [], peop
   if (t.transfer_group) status.push(isWalletMove(t) ? "Cash wallet" : "Transfer");
   if (t.split) status.push("Split");
   if (info?.recurring) status.push(`Regular, ${CADENCE[info.recurring.cadence] ?? info.recurring.cadence}`);
+  if (t.reconciled) status.push("Reconciled"); else if (t.cleared) status.push("Cleared");
   t.tags?.forEach((g) => status.push(`#${g}`));
 
   return (

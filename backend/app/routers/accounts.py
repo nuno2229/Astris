@@ -82,8 +82,9 @@ def update_account(aid: UUID, body: AccountUpdate, user: User, db: DB):
     """Rename an account, change its bank or its icon (owner only)."""
     acc = require_own_account(db, user, aid)
     fields = body.model_dump(exclude_unset=True)
-    if fields.get("name", "") is None:
-        fields.pop("name")              # a name can't be removed, only changed
+    for k in ("name", "type"):
+        if k in fields and fields[k] is None:
+            fields.pop(k)               # a name or type can't be removed, only changed
     if fields:
         sets = ", ".join(f"{k} = :{k}" for k in fields)  # keys from schema only
         db.execute(text(f"UPDATE accounts SET {sets} WHERE id = :a"), {**fields, "a": aid})

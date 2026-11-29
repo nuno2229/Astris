@@ -30,6 +30,7 @@ class ServerOut(BaseModel):
     backups: list[dict] = []
     backups_encrypted: bool = False
     files_encrypted: bool = False   # ASTRIS_KEY set: kept files and secrets encrypted at rest (P-10)
+    two_step_needed: bool = False   # admin, but two-step sign-in isn't on yet: admin actions are refused (P-17)
     backup_location: str = ""   # backups stay on the server: full-database dumps are never served over the app (isolation)
 
 
@@ -45,6 +46,11 @@ def _is_admin(db: DB, user) -> bool:
 def _require_admin(db: DB, user) -> None:
     if not _is_admin(db, user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the server admin can do this")
+    from app.config import get_settings
+    from app.routers.twostep import is_enabled
+    if get_settings().admin_requires_two_step and not is_enabled(db, user.id):   # P-17
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Turn on two-step sign-in first (Settings → Security). "
+                                                       "The server admin needs it for server settings, backups and restores.")
 
 
 def newer(latest: str | None, current: str) -> bool:
@@ -66,7 +72,9 @@ def server(user: User, db: DB):
                      update_available=s.update_check and newer(s.latest_version, app_version()),
                      backups=backup.list_backups() if admin else [], backups_encrypted=bool(get_settings().backup_passphrase),
                      files_encrypted=__import__("app.crypto", fromlist=["enabled"]).enabled(),
-                     backup_location=str(backup.backup_dir()) if admin else "")
+                     backup_location=str(backup.backup_dir()) if admin else "",
+                     two_step_needed=admin and get_settings().admin_requires_two_step
+                     and not __import__("app.routers.twostep", fromlist=["is_enabled"]).is_enabled(db, user.id))
 
 
 @router.put("/server", response_model=ServerOut)

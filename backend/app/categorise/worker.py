@@ -105,6 +105,7 @@ class Worker:
                 try:
                     with Session(get_engine()) as s, s.begin():
                         s.execute(text("SELECT purge_expired_previews()"))
+                        s.execute(text("SELECT purge_old_ai_log()"))
                 except Exception:
                     log.exception("preview purge failed")
                 try:

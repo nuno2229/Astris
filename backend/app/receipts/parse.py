@@ -12,11 +12,34 @@ SKIP = re.compile(r"\b(sub\s*-?total|total|balance due|amount due|change|cash|ca
                   r"vat|tax|items? sold|number of items|auth|merchant|terminal|tel|www\.|thank|receipt|aid:|pan seq|"
                   r"clubcard points|points balance|you saved|saving today)\b", re.I)
 DISCOUNT = re.compile(r"\b(saving|discount|promo|offer|clubcard price|nectar price|multibuy|reduced|coupon|voucher|price cut|-\s*\d)", re.I)
-TOTAL = re.compile(r"^\s*(?:total|balance due|amount due|to pay|total to pay)\b[^\d-]*(\d{1,5}[.,]\d{2})", re.I)
+TOTAL = re.compile(r"^[\s*#=>-]*(?:total|balance due|amount due|to pay|total to pay)\b[^\d-]*(\d{1,5}[.,]\d{2})", re.I)
 QTY_AT = re.compile(r"^\s*(\d{1,3})\s*[x@]\s*[£€$]?\s?(\d{1,4}[.,]\d{2})", re.I)                    # 2 x 0.85
 WEIGHT = re.compile(r"(\d{1,3}[.,]\d{1,3})\s*kg\s*@\s*[£€$]?\s?(\d{1,4}[.,]\d{2})\s*/\s*kg", re.I)   # 0.512 kg @ £1.20/kg
 SIZE = re.compile(r"(?:(\d{1,2})\s*[xX]\s*)?(\d{1,4}(?:[.,]\d{1,3})?)\s*(kg|g|ml|cl|ltr|l|litre|pints?|pt|pk|pack)\b", re.I)
 DATE = re.compile(r"\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})\b")
+# Warehouse-club style (Costco, Makro, Booker): the name on one line, then "CODE  1x  UNIT  LINE FLAG" underneath.
+CODE_QTY = re.compile(r"^\s*(?:\d{3,14}\s+)?(?:[A-Z]\s+)?(\d{1,3})\s*x\s+(\d{1,5}[.,]\d{2})"
+                      r"(?:\s+(\d{1,5}[.,]\d{2}))?\s*(-)?\s*[A-Z*]?\s*$", re.I)
+PAID = re.compile(r"^\s*(?:amount|total paid|paid|amount paid)\b[^\d-]*(\d{1,5}[.,]\d{2})", re.I)
+ITEM_COUNT = re.compile(r"(?:no\.? of items|items? sold|number of items)\s*[=:]?\s*(\d{1,3})\b", re.I)
+
+
+def clean_ocr_line(l: str) -> str:
+    """Undo common OCR slips on receipt lines: '1x' read as 'ix', 'Ix', '\\x' or '|x'; a space inside a price
+    ('1 .10'); and a VAT letter Z read as the digit 2 ('2.492' -> '2.49 Z', '1.10-2' -> '1.10-Z')."""
+    l = l.replace("«", " ").replace("\u2014", "-").replace("\u2013", "-")
+    l = re.sub(r"(?<![A-Za-z])[iIl|\\!]\s?[xX](?![A-Za-z])", "1x", l)
+    l = re.sub(r"(\d)\s+([.,]\d{2})(?!\d)", r"\1\2", l)
+    l = re.sub(r"(\d[.,]\d{2})\s*-\s*2\s*$", r"\1-Z", l)
+    l = re.sub(r"(\d\s*x)\s*[=:~]\s*(?=\d)", r"\1 ", l)
+    if re.search(r"\d?\s*x\s+\d", l):
+        l = re.sub(r"(\d[.,]\d{2})2\s*$", r"\1 Z", l)
+        m = None
+        for m in re.finditer(r"\d{1,5}[.,]\d{2}(?:\s*-)?(?:\s*[A-Z](?![A-Za-z]))?", l):
+            pass
+        if m:
+            l = l[:m.end()]                                    # junk read from the background after the price
+    return l
 
 
 @dataclass
@@ -78,9 +101,18 @@ def size_from_name(name: str) -> tuple[Decimal | None, str | None, Decimal | Non
     return qty, unit, Decimal(pack) if pack else None, name.strip()
 
 
+def quality(recs: list[Receipt]) -> float:
+    """How well a reading parsed, to choose between OCR readings of the same photo."""
+    q = 0.0
+    for r in recs:
+        q += 100 * bool(r.adds_up()) + 3 * len(r.items) + 5 * (r.total is not None) + 2 * (r.purchased_on is not None) \
+            + 2 * (r.store is not None) - 4 * len(r.warnings)
+    return q - 10 * max(0, len(recs) - 1)
+
+
 def parse(lines: list[str], today: date | None = None) -> list[Receipt]:
     """Split on TOTAL lines (several receipts in one photo) and parse each."""
-    lines = [re.sub(r"\s+", " ", l).strip() for l in lines if l and l.strip()]
+    lines = [clean_ocr_line(re.sub(r"\s+", " ", l)).strip() for l in lines if l and l.strip()]
     chunks: list[list[str]] = []
     cur: list[str] = []
     after_total = False
@@ -98,12 +130,23 @@ def parse(lines: list[str], today: date | None = None) -> list[Receipt]:
     return [r for r in (_parse_one(c, today) for c in chunks) if r.items or r.total is not None]
 
 
+_SHOP_CATS = ("Groceries", "Health", "Shopping", "Personal care", "Eating out")
+
+
 def _store(lines: list[str]) -> str | None:
     for l in lines[:6]:
         low = l.lower()
         for alias, (name, cat) in MERCHANTS.items():
-            if re.search(rf"(?<![a-z]){re.escape(alias)}(?![a-z])", low) and cat in ("Groceries", "Health", "Shopping", "Personal care", "Eating out"):
+            if re.search(rf"(?<![a-z]){re.escape(alias)}(?![a-z])", low) and cat in _SHOP_CATS:
                 return name
+    # OCR often gets a logo slightly wrong ("Cosrco"): accept a close match for names of 5+ letters in the header
+    from difflib import get_close_matches
+    names = {alias: name for alias, (name, cat) in MERCHANTS.items() if cat in _SHOP_CATS and len(alias) >= 5 and alias.isalpha()}
+    for l in lines[:4]:
+        for word in re.findall(r"[A-Za-z]{5,}", l):
+            hit = get_close_matches(word.lower(), names, n=1, cutoff=0.8)
+            if hit:
+                return names[hit[0]]
     return None
 
 
@@ -121,10 +164,40 @@ def _parse_one(lines: list[str], today: date | None) -> Receipt:
                 continue
     pending_qty: tuple[Decimal, Decimal] | None = None
     last_text: str | None = None      # a name line with no price (e.g. loose produce, weight + price on the next line)
+    paid: Decimal | None = None
+    count: int | None = None
     for l in lines:
+        c = ITEM_COUNT.search(l)
+        if c:
+            count = int(c[1])
+            continue
         t = TOTAL.match(l)
         if t:
             r.total = _d(t[1])
+            continue
+        p = PAID.match(l)
+        if p:
+            paid = _d(p[1])
+            continue
+        cq = CODE_QTY.match(l)
+        if cq and not cq[3] and last_text is None:
+            cq = None                                          # "2 x 0.85" under a priced item: handled below
+        if cq:
+            qty, unit_p = Decimal(cq[1] or 1), _d(cq[2])
+            line_p = _d(cq[3]) if cq[3] else unit_p * qty
+            if cq[4]:                                          # "1.00-A": a discount on the item above
+                if r.items:
+                    r.items[-1].discount -= line_p
+                last_text = None
+                continue
+            name = (last_text or "Item").strip(" _.-*")
+            size, unit, pack, clean = size_from_name(name)
+            it = Item(name=clean.title()[:120], line_price=line_p, quantity=qty,
+                      size_qty=(size * pack if pack and size else size) if unit and unit != "item" else None,
+                      size_unit=unit if unit != "item" else None)
+            it.category = categorise(name, Decimal("-1")).category
+            r.items.append(it)
+            last_text = None
             continue
         if SKIP.search(l) and not DISCOUNT.search(l):
             continue
@@ -146,6 +219,8 @@ def _parse_one(lines: list[str], today: date | None) -> Receipt:
         price = _d(m[2])
         neg = bool(m[1]) or bool(m[3])
         name = l[:m.start()].strip(" .:-*")
+        if last_text and not re.search(r"[A-Za-z]{2}", re.sub(r"^\d{3,14}\b", "", name)):
+            name = last_text                                   # "7484  2.49": a product code, the name is above
         if w:
             name = l[:w.start()].strip(" .:-*") or last_text or name
         if not name or len(name) < 2:
@@ -170,6 +245,15 @@ def _parse_one(lines: list[str], today: date | None) -> Receipt:
             "Groceries" if r.store and r.store in {v[0] for v in MERCHANTS.values() if v[1] == "Groceries"} else None)
         r.items.append(it)
         last_text = None
+    if paid is not None and (r.total is None or (r.adds_up() is False and abs(
+            sum((i.line_price + i.discount for i in r.items), Decimal(0)) - paid) <= Decimal("0.02"))):
+        r.total = paid                                         # the card payment line is printed by the terminal
+    elif paid is not None and r.total is not None and r.total != paid and r.adds_up() is False:
+        r.total = paid
+    if count is not None and r.items and count != len(r.items):
+        r.warnings.append(f"The receipt lists {count} items but {len(r.items)} were read. Check for missing lines.")
+    if r.items and r.total is None:
+        r.warnings.append("Couldn't read the total. Type it in so you can check the items add up.")
     if r.adds_up() is False:
         r.warnings.append("The items don't add up to the total. Some lines may have been misread; please check them.")
     if any("clubcard" in l.lower() or "nectar" in l.lower() for l in lines) and not any(i.discount for i in r.items):

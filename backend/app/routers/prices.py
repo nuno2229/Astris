@@ -289,10 +289,15 @@ def run_lookups(user_id: UUID, hid: UUID) -> int:
                     if db.execute(text("""SELECT 1 FROM web_prices WHERE household_id = :h AND source = 'auto' AND store = :s
                                            AND lower(query) = lower(:q) AND seen_on > current_date - 7"""), {"h": hid, "s": store, "q": q}).first():
                         continue
-                    try:
-                        hit = webprices.lookup(store, q, llm)
-                    except Exception:
-                        hit = None
+                    from app import ai_log
+                    with ai_log.capturing() as calls:
+                        try:
+                            hit = webprices.lookup(store, q, llm)
+                        except Exception:
+                            hit = None
+                    if calls:
+                        ai_log.save(db, "prices", f"Found the price of {q[:60]} at {store}" if hit else
+                                    f"Looked for {q[:60]} at {store}", calls, household_id=hid, result=hit)
                     price = webprices.to_decimal(hit["price"]) if hit else None
                     name = " ".join(str(hit.get("name") or "").split())[:160] if hit else ""
                     if price and name:

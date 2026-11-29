@@ -59,8 +59,16 @@ def login(body: LoginIn, db: DB, request: Request, response: Response):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong email or password")
     if needs_rehash(row.password_hash):
         db.execute(text("SELECT auth_set_password_hash(:u, :h)"), {"u": row.user_id, "h": hash_password(body.password)})
+    bind_user(db, row.user_id)              # password is right: read this user's own two-step row (RLS)
+    from app.routers import twostep
+    if twostep.is_enabled(db, row.user_id):
+        if not body.code:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "code_required")
+        ok = twostep.check(db, row.user_id, body.code)
+        if not ok:
+            db.commit()                     # keep the failure count
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong code")
     _start_session(db, request, response, row.user_id)
-    bind_user(db, row.user_id)
     return _me(db, row.user_id)
 
 

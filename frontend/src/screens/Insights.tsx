@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AskAiButton } from "./AskAi";
 import { api, Household, money } from "../api";
 
 interface Ins { currency: string; month: string; total: string;
@@ -30,7 +31,7 @@ export default function Insights({ household }: { household: Household }) {
 
   return (
     <>
-      <h1>Insights</h1>
+      <div className="title-row"><h1>Insights</h1><AskAiButton household={household} month={month} /></div>
       <div className="row month-nav">
         <button className="iconbtn" aria-label="Previous month" onClick={() => setMonth(shift(month, -1))}>‹</button>
         <strong>{monthName(month)}</strong>

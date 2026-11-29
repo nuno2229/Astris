@@ -238,6 +238,17 @@ def insights(hid: UUID, user: User, db: DB, month: str | None = Query(None, patt
     return compute(db, hid, home, m)
 
 
+@router.post("/households/{hid}/insights/explain")
+def explain_month(hid: UUID, user: User, db: DB, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
+                  ai: bool = True):
+    """Ask AI (v0.3.0): why each category went up or down this month, from shops, payments and receipt items."""
+    from app.insights_explain import explain
+    my_role(db, hid)
+    home = db.execute(text("SELECT home_currency FROM users WHERE id = :u"), {"u": user.id}).scalar_one()
+    m = date.fromisoformat(month + "-01") if month else date.today().replace(day=1)
+    return explain(db, hid, home, m, use_ai=ai)
+
+
 # ---------- net worth over time (P-15) ----------
 
 class NetWorthAccount(BaseModel):

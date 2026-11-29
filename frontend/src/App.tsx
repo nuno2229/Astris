@@ -19,6 +19,7 @@ import Insights from "./screens/Insights";
 import Shopping from "./screens/Shopping";
 import Copilot from "./screens/Copilot";
 import Payees from "./screens/Payees";
+import Rules from "./screens/Rules";
 
 export interface Ctx {
   me: Me;
@@ -87,7 +88,7 @@ export default function App() {
     { path: "household", label: "Household", icon: <UsersIcon /> },
     { path: "history", label: "History", icon: <HistoryIcon /> },
   ];
-  const ALIASES: Record<string, string> = { pantry: "list", receipts: "list", prices: "list", recurring: "bills", import: "accounts", payees: "activity" };
+  const ALIASES: Record<string, string> = { pantry: "list", receipts: "list", prices: "list", recurring: "bills", import: "accounts", payees: "activity", rules: "activity" };
   const activeTab = ALIASES[tab] ?? tab;
 
 
@@ -118,6 +119,7 @@ export default function App() {
         {household && tab === "activity" && <Activity household={household} reviewFirst={route[1] === "review"}
           payee={route[1] === "payee" && route[2] ? decodeURIComponent(route[2]) : undefined} />}
         {household && tab === "payees" && <Payees household={household} />}
+        {household && tab === "rules" && <Rules household={household} />}
         {household && tab === "accounts" && <Accounts ctx={ctx} household={household} />}
         {household && tab === "household" && <HouseholdScreen ctx={ctx} household={household} />}
         {household && tab === "settings" && <Settings household={household} />}

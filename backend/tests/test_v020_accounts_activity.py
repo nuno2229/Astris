@@ -188,3 +188,18 @@ def test_transaction_insights_merchant_spend():
     assert len(i["months"]) == 12 and [x["id"] for x in i["recent"]] != [] and latest["id"] not in [x["id"] for x in i["recent"]]
     assert i["account_name"] == "Current"
     assert b.get(f"/api/transactions/{latest['id']}/insights").status_code == 404   # not shared with b
+
+
+def test_account_type_change_and_bank_brand(monkeypatch):
+    a = make_user("a")
+    hid = create_household(a)
+    r = a.post("/api/accounts", json={"name": "Spending", "type": "bank", "currency": "GBP", "institution": "Monzo"})
+    acc = r.json()
+    assert (acc["brand"], acc["brand_color"]) == ("monzo", "#ff4f40")
+    r = a.patch(f"/api/accounts/{acc['id']}", json={"type": "savings"})
+    assert r.status_code == 200 and r.json()["type"] == "savings"
+    assert a.patch(f"/api/accounts/{acc['id']}", json={"type": "loan"}).status_code == 422
+    assert a.patch(f"/api/accounts/{acc['id']}", json={"type": None}).json()["type"] == "savings"
+    monkeypatch.setattr("app.logos.fetch_brand_logo", lambda domain: png(64, 64))
+    a.put(f"/api/households/{hid}/settings/merchant-logos", json={"enabled": True})
+    assert a.get("/api/merchant-logos/monzo").status_code == 200

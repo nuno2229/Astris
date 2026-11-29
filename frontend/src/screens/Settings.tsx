@@ -1,10 +1,12 @@
-import { MealieSettings } from "./Meals";
+import { CookidooSettings, MealieSettings } from "./Meals";
 import { FormEvent, useEffect, useState } from "react";
 import { resetMerchantLogos } from "../Logo";
 import { api, Household } from "../api";
 import { getThemePref, setThemePref, ThemePref } from "../theme";
 import Notifications from "./Notifications";
-import ServerSettings from "./ServerSettings";
+import ServerSettings, { useServer } from "./ServerSettings";
+import DataSettings from "./DataSettings";
+import Security from "./Security";
 
 interface SettingsData {
   llm_enabled: boolean; llm_base_url: string | null; llm_model: string | null;
@@ -12,33 +14,59 @@ interface SettingsData {
 }
 interface TestResult { ok: boolean; message: string; models: string[] }
 
+const TABS = [["general", "General"], ["ai", "AI & logos"], ["money", "Money"], ["security", "Security"], ["data", "Data"], ["server", "Server"]] as const;
+type Tab = typeof TABS[number][0];
+
 export default function Settings({ household }: { household: Household }) {
   const [theme, setTheme] = useState<ThemePref>(getThemePref());
   const pickTheme = (t: ThemePref) => { setTheme(t); setThemePref(t); };
+  const [tab, setTabState] = useState<Tab>(() => {
+    try { const t = localStorage.getItem("astris.settingsTab"); if (TABS.some(([k]) => k === t)) return t as Tab; } catch { /* private mode */ }
+    return "general";
+  });
+  const setTab = (t: Tab) => { setTabState(t); try { localStorage.setItem("astris.settingsTab", t); } catch { /* ignore */ } };
 
   return (
     <>
       <h1>Settings</h1>
-      <h2>Appearance</h2>
-      <div className="panel stack">
-        <div className="seg" role="group" aria-label="Theme">
-          {(["dark", "light", "system"] as const).map((t) => (
-            <button key={t} aria-pressed={theme === t} onClick={() => pickTheme(t)}>
-              {t === "system" ? "Match device" : t[0].toUpperCase() + t.slice(1)}
-            </button>
-          ))}
-        </div>
-        <span className="muted small">Saved on this device only.</span>
+      <div className="tabs" role="tablist" aria-label="Settings sections">
+        {TABS.map(([k, label]) => (
+          <button key={k} role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls={`panel-${k}`} onClick={() => setTab(k)}>{label}</button>
+        ))}
       </div>
-      <Notifications />
-      <AiSettings household={household} />
-      <MerchantLogos household={household} />
-      <MealieSettings household={household} />
-      <Rates household={household} />
-      <ServerSettings />
-      <About />
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {tab === "general" && (
+          <>
+            <h2>Appearance</h2>
+            <div className="panel stack">
+              <div className="seg" role="group" aria-label="Theme">
+                {(["dark", "light", "system"] as const).map((t) => (
+                  <button key={t} aria-pressed={theme === t} onClick={() => pickTheme(t)}>
+                    {t === "system" ? "Match device" : t[0].toUpperCase() + t.slice(1)}
+                  </button>
+                ))}
+              </div>
+              <span className="muted small">Saved on this device only.</span>
+            </div>
+            <Notifications />
+            <PhoneCamera />
+            <About />
+          </>
+        )}
+        {tab === "ai" && (<><AiSettings household={household} /><MerchantLogos household={household} /><MealieSettings household={household} /><CookidooSettings household={household} /></>)}
+        {tab === "money" && <Rates household={household} />}
+        {tab === "security" && <Security />}
+        {tab === "data" && <DataSettings household={household} />}
+        {tab === "server" && <><ServerSettings /><ServerOnlyNote /></>}
+      </div>
     </>
   );
+}
+
+function ServerOnlyNote() {
+  const [s] = useServer();
+  if (!s || s.is_admin) return null;
+  return <p className="muted small" style={{ marginTop: 20 }}>Only the server admin can change server settings.</p>;
 }
 
 function AiSettings({ household }: { household: Household }) {
@@ -141,14 +169,14 @@ function MerchantLogos({ household }: { household: Household }) {
   };
   return (
     <>
-      <h2>Shop logos</h2>
+      <h2>Shop and bank logos</h2>
       <div className="panel stack" style={{ gap: 6 }}>
         <label className="check">
           <input type="checkbox" checked={on} disabled={!owner} onChange={(e) => toggle(e.target.checked)} />
-          <span>Show real logos for well-known shops, like Deliveroo or Tesco <span className="pill">Uses internet</span></span>
+          <span>Show real logos for well-known shops and banks, like Deliveroo, Tesco or Monzo <span className="pill">Uses internet</span></span>
         </label>
         <span className="muted small">
-          Without this, shops get a badge in their own colour. With it, your server fetches each logo once from that shop's own
+          Without this, shops and banks get a badge in their own colour. With it, your server fetches each logo once from that company's own
           website and keeps it; nothing about you or your payments is sent.{!owner && " Only the household owner can change this."}
         </span>
         {error && <div className="error" role="alert">{error}</div>}
@@ -171,7 +199,6 @@ function About() {
         <div className="muted small">Server database: {v ? (v.db === "ok" ? "connected" : "unreachable") : "…"}</div>
         <a className="small" style={{ display: "inline-block", padding: "4px 0", alignSelf: "flex-start" }} href="https://github.com/nuno2229/Astris/releases" target="_blank" rel="noreferrer">Release notes</a>
       </div>
-      <PhoneCamera />
     </>
   );
 }

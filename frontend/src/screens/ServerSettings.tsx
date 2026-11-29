@@ -3,7 +3,7 @@ import { api } from "../api";
 
 interface Server { is_admin: boolean; version: string; registration_open: boolean; update_check: boolean; latest_version: string | null;
   latest_url: string | null; update_available: boolean; checked_at: string | null;
-  backups: { name: string; size: number; created_at: string; encrypted: boolean }[]; backups_encrypted: boolean; files_encrypted?: boolean; backup_location: string }
+  backups: { name: string; size: number; created_at: string; encrypted: boolean }[]; backups_encrypted: boolean; files_encrypted?: boolean; backup_location: string; two_step_needed?: boolean }
 
 export function useServer() {
   const [s, setS] = useState<Server | null>(null);
@@ -11,31 +11,21 @@ export function useServer() {
   return [s, setS] as const;
 }
 
+export { DeleteMe };
+
 export default function ServerSettings() {
   const [s, setS] = useServer();
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState("");
-  if (!s) return null;
+  if (!s || !s.is_admin) return null;
   const put = async (body: object) => setS(await api.put<Server>("/api/server", body));
-  const backupNow = async () => {
-    setBusy(true); setMsg("");
-    try { const r = await api.post<{ name: string }>("/api/server/backups"); setMsg(`Backup saved: ${r.name}`); setS(await api.get<Server>("/api/server")); }
-    catch (e) { setMsg((e as Error).message); }
-    finally { setBusy(false); }
-  };
   return (
     <>
-      <h2>Your data</h2>
-      <div className="panel stack">
-        <p className="muted small" style={{ margin: 0 }}>Download everything you can see in Astris, as JSON files in a zip.</p>
-        <a className="btn" href="/api/me/export">Download my data</a>
-        <DeleteMe />
-      </div>
       {s.is_admin && (
         <>
           <h2>Server</h2>
           <div className="panel stack">
             <span className="muted small">You're the server admin.</span>
+            {s.two_step_needed && <div className="callout"><strong>Turn on two-step sign-in first.</strong> Server settings, backups and restores
+              need it. Open the Security tab.</div>}
             <span className="small">{s.files_encrypted
               ? "Kept files, notification secrets and calendar links are encrypted on disk."
               : "Kept files and notification secrets aren't encrypted on disk yet. Set an encryption key in the Unraid template (see README)."}</span>
@@ -49,23 +39,7 @@ export default function ServerSettings() {
               <span>Tell me when an update is available <span className="pill">Uses internet</span>
                 <span className="muted small"> Checks GitHub once a day; nothing about you is sent.</span></span></label>
             {s.update_check && s.checked_at && <span className="muted small">Last checked {new Date(s.checked_at).toLocaleString()}: {s.update_available ? `${s.latest_version} available` : "you're up to date"}.</span>}
-            <strong style={{ marginTop: 6 }}>Backups</strong>
-            <span className="muted small">Made every night, and automatically before an update changes the database.
-              {s.backups_encrypted ? " Encrypted with your backup passphrase." : " Not encrypted: set BACKUP_PASSPHRASE in the container to encrypt them."}</span>
-            <button className="btn" disabled={busy} onClick={backupNow}>{busy ? "Backing up…" : "Back up now"}</button>
-            {msg && <div className="ok" role="status">{msg}</div>}
-            {s.backups.length > 0 && (
-              <ul className="list" style={{ background: "var(--bg)" }}>
-                {s.backups.slice(0, 10).map((b) => (
-                  <li key={b.name}><div className="main"><div className="title code">{b.name}</div>
-                    <div className="meta">{new Date(b.created_at).toLocaleString()}, {Math.max(1, Math.round(b.size / 1024))} KB{b.encrypted ? ", encrypted" : ""}</div></div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <span className="muted small">Backups contain everyone's data, so they stay on the server and can't be downloaded here.
-              Find them in <span className="code">{s.backup_location}</span> (your Unraid backups share). Restoring replaces all data and is
-              done from the server: see the README (“Rolling back”).</span>
+            <span className="muted small">Backups, restore and wiping the server are under Settings → Data.</span>
           </div>
         </>
       )}

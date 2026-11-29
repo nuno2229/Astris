@@ -20,6 +20,13 @@ export default function Activity({ household, reviewFirst, payee }: { household:
   const [showTransfers, setShowTransfers] = useState(false);
   const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
   const [splitsOn, setSplitsOn] = useState(false);
+  const [f, setF] = useState<Filters>({});
+  const [showFilters, setShowFilters] = useState(false);
+  const [saved, setSaved] = useState<Saved[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const loadSaved = useCallback(() => api.get<Saved[]>(`/api/households/${household.id}/saved-filters`).then(setSaved).catch(() => setSaved([])), [household.id]);
+  useEffect(() => { loadSaved(); }, [loadSaved]);
 
   useEffect(() => {
     // your own accounts show here too, even before you share them (only you see those)
@@ -36,9 +43,10 @@ export default function Activity({ household, reviewFirst, payee }: { household:
   useEffect(() => { loadTags(); }, [loadTags]);
   const load = useCallback(() => {
     const qs = (q.trim() ? `&q=${encodeURIComponent(q.trim())}` : "") + (review ? "&review=true" : "")
-      + (tag ? `&tag=${encodeURIComponent(tag)}` : "") + (payee ? `&payee=${encodeURIComponent(payee)}` : "");
-    return api.get<Tx[]>(`/api/households/${household.id}/transactions?limit=200${qs}`).then(setTxs);
-  }, [household.id, q, review, tag, payee]);
+      + (tag ? `&tag=${encodeURIComponent(tag)}` : "") + (payee ? `&payee=${encodeURIComponent(payee)}` : "")
+      + Object.entries(f).filter(([, v]) => v !== undefined && v !== "" && v !== false).map(([k, v]) => `&${k}=${encodeURIComponent(String(v))}`).join("");
+    return api.get<Tx[]>(`/api/households/${household.id}/transactions?limit=500${qs}`).then(setTxs);
+  }, [household.id, q, review, tag, payee, f]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
   const loadTransfers = useCallback(() => api.get<TransferSuggestion[]>(`/api/transfers/suggestions?household_id=${household.id}`)
     .then(setTransfers).catch(() => setTransfers([])), [household.id]);
@@ -48,7 +56,7 @@ export default function Activity({ household, reviewFirst, payee }: { household:
     <>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
         <h1>Activity</h1>
-        <a className="small" href="#/payees">Payees ›</a>
+        <span className="row" style={{ gap: 14 }}><a className="small" href="#/rules">Rules ›</a><a className="small" href="#/payees">Payees ›</a></span>
       </div>
       <div className="stack" style={{ gap: 10, marginBottom: 14 }}>
         {payee && (
@@ -59,10 +67,30 @@ export default function Activity({ household, reviewFirst, payee }: { household:
         )}
         <input type="search" placeholder="Search by shop, description or note" value={q} onChange={(e) => setQ(e.target.value)}
           aria-label="Search transactions" />
-        <div className="seg" role="group" aria-label="Filter">
-          <button aria-pressed={!review} onClick={() => setReview(false)}>All</button>
-          <button aria-pressed={review} onClick={() => setReview(true)}>Needs a category</button>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <div className="seg" role="group" aria-label="Filter" style={{ flex: "1 1 220px" }}>
+            <button aria-pressed={!review} onClick={() => setReview(false)}>All</button>
+            <button aria-pressed={review} onClick={() => setReview(true)}>Needs a category</button>
+          </div>
+          <button className="btn quiet" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
+            Filters{activeCount(f) ? ` · ${activeCount(f)}` : ""}</button>
+          <button className="btn quiet" aria-pressed={picking} onClick={() => { setPicking(!picking); setSel(new Set()); }}>{picking ? "Done" : "Select"}</button>
         </div>
+        {saved.length > 0 && (
+          <div className="chips" role="group" aria-label="Saved filters">
+            {saved.map((x) => (
+              <span key={x.id} className="chip" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                <button className="linkish" onClick={() => { setF(x.params as Filters); setShowFilters(true); }}>{x.name}</button>
+                <button className="linkish" aria-label={`Delete saved filter ${x.name}`}
+                  onClick={async () => { await api.del(`/api/saved-filters/${x.id}`); loadSaved(); }}>×</button>
+              </span>
+            ))}
+          </div>
+        )}
+        {showFilters && <FilterBar f={f} setF={setF} cats={cats} accounts={names} onSave={async (name) => {
+          await api.post(`/api/households/${household.id}/saved-filters`, { name, params: { ...f, ...(q.trim() ? { q: q.trim() } : {}) } });
+          loadSaved(); setToast(`Saved “${name}”.`);
+        }} />}
         {tags.length > 0 && (
           <div className="chips" role="radiogroup" aria-label="Tag">
             {tags.slice(0, 12).map((t) => (
@@ -85,7 +113,17 @@ export default function Activity({ household, reviewFirst, payee }: { household:
       )}
       {txs === null ? <div className="muted">Loading…</div> : (
         <TxList txs={txs} accountNames={names} onOpen={setOpen}
+          selected={picking ? sel : undefined} onToggle={(t) => setSel((cur) => { const n = new Set(cur); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; })}
           empty={review ? <div className="empty"><strong>All sorted</strong>Every transaction has a category.</div> : undefined} />
+      )}
+      {picking && txs && (
+        <BulkBar count={sel.size} cats={cats} tags={tags.map((t) => t.tag)}
+          onAll={() => setSel(new Set(txs.filter((t) => t.editable).map((t) => t.id)))} onNone={() => setSel(new Set())}
+          onApply={async (body) => {
+            const r = await api.post<{ updated: number; not_yours: number }>("/api/transactions/bulk", { ids: [...sel], ...body });
+            setToast(`Changed ${r.updated} transaction${r.updated === 1 ? "" : "s"}.` + (r.not_yours ? ` ${r.not_yours} weren't yours to change.` : ""));
+            setSel(new Set()); setPicking(false); load(); loadTags();
+          }} />
       )}
       {open && (
         <TxSheet tx={open} categories={cats} wallets={wallets} goals={goals} people={people} splitsOn={splitsOn}
@@ -98,5 +136,78 @@ export default function Activity({ household, reviewFirst, payee }: { household:
           }} />
       )}
     </>
+  );
+}
+
+type Filters = { date_from?: string; date_to?: string; amount_min?: string; amount_max?: string; direction?: "" | "in" | "out";
+  account?: string; category?: string; uncategorised?: boolean; q?: string };
+interface Saved { id: string; name: string; params: Record<string, unknown> }
+const activeCount = (f: Filters) => Object.values(f).filter((v) => v !== undefined && v !== "" && v !== false).length;
+
+function FilterBar({ f, setF, cats, accounts, onSave }: { f: Filters; setF: (f: Filters) => void; cats: string[];
+  accounts: Record<string, string>; onSave: (name: string) => Promise<void> }) {
+  const set = (k: keyof Filters, v: string | boolean) => setF({ ...f, [k]: v });
+  const [name, setName] = useState("");
+  const [err, setErr] = useState("");
+  return (
+    <div className="panel stack" style={{ gap: 12 }}>
+      <div className="filters">
+        <label>From<input type="date" value={f.date_from ?? ""} onChange={(e) => set("date_from", e.target.value)} /></label>
+        <label>To<input type="date" value={f.date_to ?? ""} onChange={(e) => set("date_to", e.target.value)} /></label>
+        <label>Amount from<input inputMode="decimal" placeholder="0.00" value={f.amount_min ?? ""} onChange={(e) => set("amount_min", e.target.value.replace(/[^\d.]/g, ""))} /></label>
+        <label>Amount to<input inputMode="decimal" placeholder="Any" value={f.amount_max ?? ""} onChange={(e) => set("amount_max", e.target.value.replace(/[^\d.]/g, ""))} /></label>
+        <label>Money<select value={f.direction ?? ""} onChange={(e) => set("direction", e.target.value)}>
+          <option value="">In and out</option><option value="out">Money out</option><option value="in">Money in</option></select></label>
+        <label>Account<select value={f.account ?? ""} onChange={(e) => set("account", e.target.value)}>
+          <option value="">Any account</option>{Object.entries(accounts).map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>
+        <label>Category<select value={f.category ?? ""} onChange={(e) => set("category", e.target.value)} disabled={!!f.uncategorised}>
+          <option value="">Any category</option>{cats.map((c) => <option key={c}>{c}</option>)}</select></label>
+        <label className="check" style={{ alignSelf: "end", display: "flex" }}><input type="checkbox" checked={!!f.uncategorised}
+          onChange={(e) => setF({ ...f, uncategorised: e.target.checked, category: e.target.checked ? "" : f.category })} /><span>No category yet</span></label>
+      </div>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button className="btn quiet" onClick={() => setF({})} disabled={!activeCount(f)}>Clear filters</button>
+        <form className="row" style={{ gap: 8, flex: "1 1 240px", flexWrap: "nowrap" }}
+          onSubmit={async (e) => { e.preventDefault(); setErr(""); try { await onSave(name.trim()); setName(""); } catch (x) { setErr((x as Error).message); } }}>
+          <input placeholder="Name this filter" aria-label="Filter name" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} required />
+          <button className="btn" disabled={!activeCount(f)}>Save</button>
+        </form>
+      </div>
+      {err && <div className="error" role="alert">{err}</div>}
+    </div>
+  );
+}
+
+function BulkBar({ count, cats, tags, onAll, onNone, onApply }: { count: number; cats: string[]; tags: string[];
+  onAll: () => void; onNone: () => void; onApply: (b: { category?: string; add_tag?: string; remove_tag?: string; payee?: string }) => Promise<void> }) {
+  const [cat, setCat] = useState("");
+  const [tag, setTag] = useState("");
+  const [untag, setUntag] = useState("");
+  const [payee, setPayee] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const any = cat || tag.trim() || untag || payee.trim();
+  return (
+    <div className="bulkbar" role="region" aria-label="Change selected transactions">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <strong>{count} selected</strong>
+        <span className="row" style={{ gap: 12 }}><button className="linkish" onClick={onAll}>Select all</button><button className="linkish" onClick={onNone}>None</button></span>
+      </div>
+      <div className="row">
+        <select aria-label="Set category" value={cat} onChange={(e) => setCat(e.target.value)}>
+          <option value="">Category: leave</option>{cats.map((c) => <option key={c}>{c}</option>)}</select>
+        <input aria-label="Add tag" placeholder="Add tag" list="bulk-tags" value={tag} maxLength={30} onChange={(e) => setTag(e.target.value)} />
+        <datalist id="bulk-tags">{tags.map((t) => <option key={t} value={t} />)}</datalist>
+        {tags.length > 0 && <select aria-label="Remove tag" value={untag} onChange={(e) => setUntag(e.target.value)}>
+          <option value="">Remove tag: none</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>}
+        <input aria-label="Set payee" placeholder="Payee name" value={payee} maxLength={60} onChange={(e) => setPayee(e.target.value)} />
+      </div>
+      {err && <div className="error" role="alert">{err}</div>}
+      <button className="btn primary" disabled={!count || !any || busy} onClick={async () => {
+        setBusy(true); setErr("");
+        try { await onApply({ category: cat || undefined, add_tag: tag.trim() || undefined, remove_tag: untag || undefined, payee: payee.trim() || undefined }); }
+        catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+      }}>Change {count || ""} transaction{count === 1 ? "" : "s"}</button>
+    </div>
   );
 }

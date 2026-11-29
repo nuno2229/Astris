@@ -163,6 +163,66 @@ function Categories({ household }: { household: Household }) {
         <details className="small muted"><summary>Built-in categories</summary>{cats.filter((c) => c.built_in).map((c) => c.name).join(", ")}</details>
         {error && <div className="error" role="alert">{error}</div>}
       </div>
+      {household.role !== "member" && <OrganiseCategories household={household} cats={cats.map((c) => c.name)} onChanged={load} />}
+    </>
+  );
+}
+
+/** Category groups and rename/merge across history (E26-06). Owners and admins. */
+function OrganiseCategories({ household, cats, onChanged }: { household: Household; cats: string[]; onChanged: () => void }) {
+  const [groups, setGroups] = useState<Record<string, string>>({});
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+  const load = () => api.get<Record<string, string>>(`/api/households/${household.id}/category-groups`).then(setGroups);
+  useEffect(() => { load(); }, [household.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const names = [...new Set(Object.values(groups))].sort();
+  const setGroup = async (category: string, group: string) => {
+    setError("");
+    try { setGroups(await api.put<Record<string, string>>(`/api/households/${household.id}/category-groups`, { category, group: group || null })); }
+    catch (e) { setError((e as Error).message); }
+  };
+  const merging = !!to && cats.some((c) => c.toLowerCase() === to.trim().toLowerCase());
+  return (
+    <>
+      <h2>Organise categories</h2>
+      <div className="panel stack">
+        <p className="muted small" style={{ margin: 0 }}>Put categories in groups (for example Bills: Utilities, Phone, Insurance), or rename one everywhere it's used.</p>
+        <details className="section">
+          <summary>Groups{names.length ? ` · ${names.length}` : ""}</summary>
+          <datalist id="cat-groups">{names.map((g) => <option key={g} value={g} />)}</datalist>
+          <ul className="list compact">
+            {cats.map((c) => (
+              <li key={c}><div className="main"><div className="title">{c}</div></div>
+                <input aria-label={`Group for ${c}`} list="cat-groups" placeholder="No group" defaultValue={groups[c] ?? ""} key={groups[c] ?? ""}
+                  maxLength={40} style={{ maxWidth: 170 }} onBlur={(e) => e.target.value.trim() !== (groups[c] ?? "") && setGroup(c, e.target.value.trim())} /></li>
+            ))}
+          </ul>
+        </details>
+        <form className="stack" style={{ gap: 8 }} onSubmit={async (e) => {
+          e.preventDefault(); setError(""); setMsg("");
+          if (!confirm(merging ? `Move every ${from} transaction in ${household.name} into ${to.trim()}? This can't be undone in one step.`
+            : `Rename ${from} to ${to.trim()} everywhere in ${household.name}?`)) return;
+          try {
+            const r = await api.post<{ lines: number; to: string; merged: boolean; kept_built_in: boolean }>(`/api/households/${household.id}/categories/rename`, { from, to: to.trim() });
+            setMsg(`${r.merged ? "Merged" : "Renamed"}: ${r.lines} transaction${r.lines === 1 ? "" : "s"} now say ${r.to}.` + (r.kept_built_in ? ` ${from} is built in, so it's still offered.` : ""));
+            setFrom(""); setTo(""); onChanged(); load();
+          } catch (x) { setError((x as Error).message); }
+        }}>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <select aria-label="Category to rename" value={from} onChange={(e) => setFrom(e.target.value)} required style={{ flex: "1 1 160px" }}>
+              <option value="">Rename or merge…</option>{cats.map((c) => <option key={c}>{c}</option>)}</select>
+            <input aria-label="New name, or a category to merge into" placeholder="New name or existing category" list="all-cats" value={to}
+              maxLength={40} onChange={(e) => setTo(e.target.value)} required style={{ flex: "1 1 180px" }} />
+            <datalist id="all-cats">{cats.filter((c) => c !== from).map((c) => <option key={c} value={c} />)}</datalist>
+            <button className="btn" disabled={!from || !to.trim()}>{merging ? "Merge" : "Rename"}</button>
+          </div>
+          <span className="small muted">Changes every transaction on accounts shared into {household.name}, plus budgets, groups and your own learned rules.</span>
+        </form>
+        {msg && <div className="callout" role="status">{msg}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
+      </div>
     </>
   );
 }

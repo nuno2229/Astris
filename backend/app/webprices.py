@@ -90,7 +90,8 @@ def extract_rules(text: str, query: str) -> dict | None:
 
 
 def extract_ai(text: str, query: str, base: str, model: str | None, allow_internet: bool) -> dict | None:
-    from app.netcheck import is_local_url, origin_only, pinned_request
+    from app.ai_log import chat
+    from app.netcheck import is_local_url, origin_only
     b = origin_only(base or "")
     if not b or (not allow_internet and not is_local_url(b)):
         return None
@@ -105,8 +106,7 @@ def extract_ai(text: str, query: str, base: str, model: str | None, allow_intern
                          {"role": "user", "content": json.dumps({"search": query, "page": text[:12000]})}],
             "response_format": {"type": "json_object", "schema": schema}}
     try:
-        code, raw = pinned_request(b + "/v1/chat/completions", "POST", json.dumps(body).encode(), timeout=60,
-                                   max_bytes=64 * 1024, headers={"Content-Type": "application/json"})
+        code, raw = chat(b + "/v1/chat/completions", body, timeout=60, max_bytes=64 * 1024)
         d = json.loads(json.loads(raw)["choices"][0]["message"]["content"]) if code == 200 else {}
     except Exception:
         return None

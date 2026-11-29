@@ -1,6 +1,6 @@
 [project]
 name = "finance-tracker"
-version = "0.2.0"  # bump together with the git tag (vX.Y.Z)
+version = "0.3.0"  # bump together with the git tag (vX.Y.Z)
 description = "Private, self-hosted household money + shopping hub"
 requires-python = ">=3.13"
 dependencies = [
@@ -21,6 +21,8 @@ dependencies = [
   "pillow>=10",
   "cryptography>=43",
   "playwright==1.55.0",
+  "segno>=1.6",
+  "cookidoo-api>=0.19,<0.20",   # E20-01, unofficial Cookidoo API (opt-in per household)
 ]
 
 [project.optional-dependencies]

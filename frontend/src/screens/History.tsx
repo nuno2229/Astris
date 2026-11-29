@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { api, Household } from "../api";
+import AiActivity from "./AiActivity";
 
 interface Entry { id: number; at: string; actor: string | null; is_me: boolean; action: string; summary: string;
   reason: string | null; account_name: string | null; household_name: string | null; reversed: boolean;
@@ -7,6 +8,19 @@ interface Entry { id: number; at: string; actor: string | null; is_me: boolean; 
 interface Chain { label: string; entries: number; intact: boolean; broken_id: number | null; head: string | null }
 
 export default function History({ household }: { household: Household }) {
+  const [tab, setTab] = useState<"changes" | "ai">(() => { try { return localStorage.getItem("astris.historyTab") === "ai" ? "ai" : "changes"; } catch { return "changes"; } });
+  const pick = (t: "changes" | "ai") => { setTab(t); try { localStorage.setItem("astris.historyTab", t); } catch { /* private mode */ } };
+  const tabs = (
+    <div className="tabs" role="tablist" aria-label="History sections">
+      <button role="tab" aria-selected={tab === "changes"} onClick={() => pick("changes")}>Changes</button>
+      <button role="tab" aria-selected={tab === "ai"} onClick={() => pick("ai")}>AI activity</button>
+    </div>
+  );
+  if (tab === "ai") return <><h1>History</h1>{tabs}<AiActivity /></>;
+  return <Changes household={household} tabs={tabs} />;
+}
+
+function Changes({ household, tabs }: { household: Household; tabs: ReactNode }) {
   const [scope, setScope] = useState<"all" | "household">("all");
   const [items, setItems] = useState<Entry[] | null>(null);
   const [chains, setChains] = useState<Chain[] | null>(null);
@@ -34,8 +48,9 @@ export default function History({ household }: { household: Household }) {
   return (
     <>
       <h1>History</h1>
+      {tabs}
       {chains && (broken.length === 0
-        ? <p className="ok" style={{ marginTop: -8 }}>History intact: {chains.reduce((t, c) => t + c.entries, 0)} entries checked, none altered.</p>
+        ? <p className="ok" style={{ marginTop: 4 }}>History intact: {chains.reduce((t, c) => t + c.entries, 0)} entries checked, none altered.</p>
         : <div className="callout alert-critical" role="alert"><strong>History was altered.</strong> {broken.map((c) => c.label).join(", ")}: an entry was changed or removed outside the app.</div>)}
       {household.role !== "member" && (
         <div className="seg" role="group" aria-label="Show" style={{ margin: "12px 0 6px" }}>

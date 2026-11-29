@@ -76,7 +76,7 @@ p { margin: 0; }
 .switcher:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 10px; }
 .topbar .spacer { flex: 1; }
 
-main { flex: 1; width: 100%; max-width: 760px; margin: 0 auto; padding: 4px 16px calc(var(--nav-h) + var(--safe-b) + 96px); }  /* room to scroll past the assistant button */
+main { flex: 1; width: 100%; max-width: 100%; margin: 0 auto; padding: 4px 16px calc(var(--nav-h) + var(--safe-b) + 96px); }  /* room to scroll past the assistant button */
 
 .bottomnav {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; overflow-x: auto; scroll-snap-type: x proximity;
@@ -340,7 +340,7 @@ table.compare tr.best-row td:first-child { font-weight: 600; }
 .spark { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; height: 28px; align-items: end; }
 .spark span { background: var(--chart); border-radius: 2px 2px 0 0; min-height: 2px; }
 .spark span.zero { background: var(--surface-2); }
-.linkish { background: none; border: 0; color: inherit; font: inherit; padding: 0 4px; min-width: 24px; min-height: 24px; cursor: pointer; opacity: .75; }
+.linkish { background: none; border: 0; color: inherit; font: inherit; padding: 0 4px; min-width: 32px; min-height: 32px; cursor: pointer; opacity: .75; }
 .linkish:hover, .linkish:focus-visible { opacity: 1; }
 textarea { resize: vertical; min-height: 64px; }
 
@@ -381,3 +381,67 @@ details.section > summary::-webkit-details-marker { display: none; }
 details.section > summary::after { content: "›"; color: var(--muted); transition: transform 150ms ease; }
 details.section[open] > summary::after { transform: rotate(90deg); }
 details.section > .stack { padding-bottom: 14px; }
+
+/* ---------- tabs (v0.3.0 settings) ---------- */
+.tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: -4px -4px 4px; padding: 4px; position: sticky;
+  top: calc(var(--safe-t) + 56px); z-index: 5; background: var(--bg); }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: none; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); font-weight: 600; font-size: 15px; cursor: pointer; white-space: nowrap; }
+.tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+/* ---------- wide screens (v0.3.0): use the room on laptops, phones unchanged ---------- */
+.chips.period { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px; }
+.chips.period::-webkit-scrollbar { display: none; }
+.chips.period .chip { flex: none; }
+@media (min-width: 900px) {
+  main { max-width: 1320px; }
+  .chips.period { margin: 0; padding: 2px 0; flex-wrap: wrap; }
+}
+@media (min-width: 1180px) {
+  .dash { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 0 32px; align-items: start; }
+  .dash-side > h2:first-child, .dash-side > :first-child h2 { margin-top: 8px; }
+  .cards { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; }
+  .cards > .btn.block, .cards > .empty, .cards > form { grid-column: 1 / -1; }
+}
+/* small phones (320px): segmented controls shrink instead of pushing the page sideways */
+.seg { max-width: 100%; grid-auto-columns: minmax(0, 1fr); }
+.seg button { min-width: 0; text-overflow: ellipsis; overflow: hidden; }
+@media (max-width: 360px) { .seg button { white-space: normal; line-height: 1.15; padding: 4px 6px; font-size: 13px; } }
+.panel, .stack > * { min-width: 0; }
+
+/* ---------- AI activity (v0.3.0) ---------- */
+.ai-kind { font-size: 22px; width: 36px; flex: none; text-align: center; }
+.ai-pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; background: color-mix(in srgb, var(--muted) 10%, var(--surface));
+  padding: 10px 12px; border-radius: 10px; max-height: 50vh; overflow: auto; margin: 6px 0 0; }
+.list.compact li { padding-top: 8px; padding-bottom: 8px; }
+.read-log { list-style: none; margin: 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--muted) 10%, var(--surface));
+  font-size: 14px; max-height: 260px; overflow: auto; }
+.read-log li { display: flex; gap: 10px; padding: 3px 0; }
+.read-log .t { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; width: 3.2em; text-align: right; }
+.read-log li.error { color: var(--danger); }
+.read-log li.live::after { content: "…"; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---------- Insights > Ask AI (v0.3.0) ---------- */
+.title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.title-row h1 { margin-right: auto; }
+.btn.ask-ai { flex: none; min-height: 40px; padding: 0 16px; }
+.ask-overview { font-size: 17px; line-height: 1.45; margin: 0; }
+.why .up { color: var(--danger); font-weight: 600; }
+.why .down { color: var(--ok, #1a7f37); font-weight: 600; }
+
+/* ---------- Activity filter bar, bulk edit (v0.3.0) ---------- */
+.tick { flex: none; width: 26px; height: 26px; border-radius: 8px; border: 2px solid var(--line); display: grid; place-items: center;
+  font-weight: 700; font-size: 15px; color: var(--accent-ink); }
+.tick.on { background: var(--accent); border-color: var(--accent); }
+.tick.off { opacity: .35; }
+.filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.filters label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
+.filters .wide { grid-column: 1 / -1; }
+@media (min-width: 900px) { .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.bulkbar { position: sticky; bottom: calc(var(--safe-b, 0px) + 76px); z-index: 6; display: grid; gap: 8px; margin-top: 12px;
+  padding: 12px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.bulkbar .row { flex-wrap: wrap; gap: 8px; }
+.bulkbar select, .bulkbar input { flex: 1 1 140px; min-width: 0; }
+@media (min-width: 900px) { .bulkbar { bottom: 16px; } }

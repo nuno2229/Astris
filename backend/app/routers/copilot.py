@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app import audit
-from app.copilot.intent import from_llm, rules
+from app.copilot.intent import as_dict, from_llm, rules
 from app.copilot.tools import ACTIONS, HANDLERS, HELP, Ctx, propose
 from app.deps import DB, User, not_found
 from app.routers.households import my_role
@@ -59,7 +59,13 @@ def ask(body: AskIn, user: User, db: DB):
     cfg = db.execute(text("""SELECT llm_base_url, llm_model, llm_allow_internet FROM household_settings
                               WHERE household_id = :h AND llm_enabled AND llm_base_url IS NOT NULL"""), {"h": body.household_id}).first()
     if cfg:
-        it = from_llm(body.message, cfg.llm_base_url, cfg.llm_model, cfg.llm_allow_internet)
+        from app import ai_log
+        with ai_log.capturing() as calls:
+            it = from_llm(body.message, cfg.llm_base_url, cfg.llm_model, cfg.llm_allow_internet)
+        if calls:
+            ai_log.save(db, "copilot", f"Assistant question: {body.message[:120]}", calls, household_id=body.household_id,
+                        result={"understood_as": it.tool if it else None,
+                                "details": {k: v for k, v in (as_dict(it) if it else {}).items() if v not in (None, "")}})
     if it is None or it.tool == "help":
         r = rules(body.message)
         if it is None or r.tool != "help":

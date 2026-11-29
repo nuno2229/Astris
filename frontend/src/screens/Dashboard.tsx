@@ -17,17 +17,19 @@ export default function Dashboard({ ctx, household }: { ctx: Ctx; household: Hou
   const [error, setError] = useState("");
   const [server] = useServer();
 
+  const [period, setPeriod] = useState<Period>({ kind: "this" });
   useEffect(() => {
     Promise.all([
-      api.get<SummaryWithDaily>(`/api/households/${household.id}/summary`),
+      api.get<SummaryWithDaily>(`/api/households/${household.id}/summary${periodQuery(period)}`),
       api.get<HouseholdAccount[]>(`/api/households/${household.id}/accounts`),
     ]).then(([sum, accs]) => { setS(sum); setAccounts(accs); }).catch((e) => setError(e.message));
-  }, [household.id]);
+  }, [household.id, period]);
 
   if (error) return <div className="error">{error}</div>;
   if (!s) return <div className="muted" style={{ padding: "24px 4px" }}>Loading…</div>;
 
-  const month = new Date(s.period_start + "T00:00:00").toLocaleDateString(undefined, { month: "long" });
+  const label = periodLabel(s.period_start, s.period_end);
+  const includesToday = new Date().toISOString().slice(0, 10) >= s.period_start && new Date().toISOString().slice(0, 10) < s.period_end;
   const names = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
   // Main currency = the one with the most spending; others listed below (no FX conversion until E08)
   // Home currency (E08-07): converted totals when exchange rates cover the currencies; never guessed.
@@ -46,11 +48,13 @@ export default function Dashboard({ ctx, household }: { ctx: Ctx; household: Hou
         <a className="callout review-link" href="#/settings" style={{ marginBottom: 10 }}>
           <span><strong>Astris {server.latest_version}</strong> is available</span><span aria-hidden="true">›</span></a>
       )}
+      <div className="dash"><div className="dash-main">
+      <PeriodPicker value={period} onChange={setPeriod} />
       <section className="hero" aria-labelledby="hero-label">
-        <div className="label" id="hero-label">Spent in {month}</div>
+        <div className="label" id="hero-label">Spent {label}</div>
         <div className="figure">{money(main.spent, main.currency)}</div>
         <div className="facts">
-          <span><strong>{money(main.spent_today, main.currency)}</strong> today</span>
+          {includesToday && <span><strong>{money(main.spent_today, main.currency)}</strong> today</span>}
           <span className="in"><strong>{money(main.received, main.currency, true)}</strong> came in</span>
         </div>
       </section>
@@ -146,6 +150,7 @@ export default function Dashboard({ ctx, household }: { ctx: Ctx; household: Hou
         </a>
       )}
 
+      </div><div className="dash-side">
       {(s.upcoming.length > 0 || (s.scheduled ?? []).length > 0) && (
         <>
           <h2>Coming up</h2>
@@ -160,6 +165,7 @@ export default function Dashboard({ ctx, household }: { ctx: Ctx; household: Hou
       <h2>Recent</h2>
       <TxList txs={s.recent} accountNames={names} />
       {s.recent.length > 0 && <p style={{ marginTop: 12 }}><a href="#/activity">See all activity</a></p>}
+      </div></div>
     </>
   );
 }
@@ -193,5 +199,64 @@ function ShoppingGlance({ household }: { household: Household }) {
         )}
       </div>
     </>
+  );
+}
+
+type Period = { kind: "this" } | { kind: "last" } | { kind: "month"; month: string } | { kind: "3m" } | { kind: "year" }
+  | { kind: "custom"; start: string; end: string };
+
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+function periodQuery(p: Period): string {
+  const t = new Date();
+  switch (p.kind) {
+    case "this": return "";
+    case "last": { const d = new Date(t.getFullYear(), t.getMonth() - 1, 1); return `?month=${iso(d).slice(0, 7)}`; }
+    case "month": return `?month=${p.month}`;
+    case "3m": return `?start=${iso(new Date(t.getFullYear(), t.getMonth() - 2, 1))}&end=${iso(t)}`;
+    case "year": return `?start=${t.getFullYear()}-01-01&end=${iso(t)}`;
+    case "custom": return `?start=${p.start}&end=${p.end}`;
+  }
+}
+
+/** "in November", "in October 2025", or "1 Sep – 29 Nov". period_end is exclusive. */
+function periodLabel(start: string, endExcl: string): string {
+  const s = new Date(start + "T00:00:00"), e = new Date(endExcl + "T00:00:00");
+  const last = new Date(e.getTime() - 864e5);
+  const now = new Date();
+  if (s.getDate() === 1 && e.getDate() === 1 && (e.getMonth() - s.getMonth() + 12) % 12 === 1) {
+    return "in " + s.toLocaleDateString(undefined, { month: "long", year: s.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+  }
+  const fmt = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+  return `${fmt(s)} – ${fmt(last)}`;
+}
+
+function PeriodPicker({ value, onChange }: { value: Period; onChange: (p: Period) => void }) {
+  const t = new Date();
+  const [month, setMonth] = useState(iso(new Date(t.getFullYear(), t.getMonth() - 2, 1)).slice(0, 7));
+  const [start, setStart] = useState(iso(new Date(t.getFullYear(), t.getMonth(), 1)));
+  const [end, setEnd] = useState(iso(t));
+  const chips: [Period["kind"], string][] = [["this", "This month"], ["last", "Last month"], ["3m", "Last 3 months"], ["year", "This year"], ["month", "Pick a month"], ["custom", "Dates"]];
+  return (
+    <div className="stack" style={{ gap: 8, marginBottom: 4 }}>
+      <div className="chips period" role="radiogroup" aria-label="Period">
+        {chips.map(([k, l]) => (
+          <button key={k} role="radio" aria-checked={value.kind === k} className="chip"
+            onClick={() => onChange(k === "month" ? { kind: "month", month } : k === "custom" ? { kind: "custom", start, end } : { kind: k } as Period)}>{l}</button>
+        ))}
+      </div>
+      {value.kind === "month" && (
+        <label className="small" style={{ maxWidth: 260 }}>Month
+          <input type="month" value={month} max={iso(t).slice(0, 7)} onChange={(e) => { setMonth(e.target.value); if (e.target.value) onChange({ kind: "month", month: e.target.value }); }} />
+        </label>
+      )}
+      {value.kind === "custom" && (
+        <div className="row" style={{ flexWrap: "nowrap", maxWidth: 420 }}>
+          <label className="small" style={{ flex: 1 }}>From<input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
+          <label className="small" style={{ flex: 1 }}>To<input type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
+          <button className="btn" style={{ alignSelf: "end" }} disabled={!start || !end || end < start} onClick={() => onChange({ kind: "custom", start, end })}>Show</button>
+        </div>
+      )}
+    </div>
   );
 }

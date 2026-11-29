@@ -18,6 +18,7 @@ class RegisterIn(BaseModel):
 class LoginIn(BaseModel):
     email: EmailStr
     password: str = Field(max_length=256)
+    code: str | None = Field(default=None, max_length=20)   # authenticator or recovery code (P-17)
 
 
 class MeOut(BaseModel):
@@ -95,6 +96,7 @@ class AccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     institution: str | None = Field(default=None, max_length=100)
     icon: str | None = Field(default=None, max_length=16)
+    type: Literal["bank", "card", "cash", "savings"] | None = None   # can change after creating (v0.3.0)
 
     @field_validator("name")
     @classmethod
@@ -128,6 +130,16 @@ class AccountOut(BaseModel):
     ai_off: bool = False
     icon: str | None = None          # an emoji the owner picked (v0.2.0)
     logo_at: datetime | None = None  # set when the owner uploaded a logo: GET /api/accounts/{id}/logo?v=<logo_at>
+    brand: str | None = None         # bank/card brand from the bank name or account name (app.brands)
+    brand_color: str | None = None
+
+    @model_validator(mode="after")
+    def _brand(self):
+        if self.brand is None:
+            from app.brands import BRANDS, brand_for
+            self.brand = brand_for(self.institution, self.name)
+            self.brand_color = BRANDS[self.brand][2] if self.brand else None
+        return self
 
 
 class ShareIn(BaseModel):
@@ -165,6 +177,8 @@ class TransactionOut(BaseModel):
     note: str | None = None          # the owner's own note (E26-01)
     tags: list[str] = []             # e.g. "Holiday 2026" (E26-02)
     payee_logo: bool = False         # you uploaded a logo for this payee (GET /api/payees/{merchant_key}/logo)
+    cleared: bool = False            # ticked off against a statement (E26-08)
+    reconciled: bool = False         # locked by a reconciliation: amount and date can't change
     brand: str | None = None         # well-known shop (app.brands): built-in badge colour, optional real logo
     brand_color: str | None = None
 

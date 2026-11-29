@@ -85,3 +85,60 @@ def test_quantity_trends_from_receipts():
     assert Decimal(milk["total"]) == Decimal("8.27")                 # 3 x 2 L + 2.272 L (4 pints), Tesco + Aldi together
     assert Decimal(milk["weekly_avg"]) > Decimal("1.5") and len(milk["weeks"]) == 12
     assert "Bananas" not in c                                        # bought once: not a habit yet
+
+
+def _rise_setup():
+    a, b, hid, acc_a, acc_b, hidden = setup()
+    rows = [(ms(k, 3), "TESCO", "-100.00") for k in (2, 3, 4)] + [(ms(1, 1), "TESCO", "-100.00"), (ms(1, 2), "COSTCO WHOLESALE", "-126.40")]
+    upload(a, acc_a, "a.csv", csv(rows))
+    rec = f"COSTCO WHOLESALE\nDAIGINJO SAKE 72CL\n342237 1x 18.99 18.99 A\nAA QUICK FRY STEAK\n5718 1x 107.41 107.41 Z\nTOTAL 126.40\n{ms(1, 2).strftime('%d/%m/%Y')}\n"
+    r = a.post(f"/api/households/{hid}/receipts", files=[("files", ("r.txt", rec.encode()))]).json()[0]
+    tx = [t for t in a.get(f"/api/accounts/{acc_a}/transactions").json() if "COSTCO" in t["description"]][0]
+    assert a.post(f"/api/receipts/{r['id']}/save", json={"transaction_id": tx["id"]}).status_code == 200
+    return a, b, hid
+
+
+LAST = f"{ms(1).year:04d}-{ms(1).month:02d}"
+
+
+def test_explain_month_without_ai_names_the_shop_and_items():
+    a, b, hid = _rise_setup()
+    r = a.post(f"/api/households/{hid}/insights/explain?month={LAST}").json()
+    assert r["source"] == "facts" and "No AI assistant is set up" in r["ai_note"]
+    g = [c for c in r["categories"] if c["category"] == "Groceries"][0]
+    assert Decimal(g["spent"]) == Decimal("226.40") and Decimal(g["usual"]) == Decimal("100.00")
+    assert g["shops"][0]["name"] == "Costco" and Decimal(g["shops"][0]["this_month"]) == Decimal("126.40")
+    assert g["receipts"] == 1 and [i["name"] for i in g["items"]] == ["Aa Quick Fry Steak", "Daiginjo Sake 72Cl"]
+    assert g["items"][0]["note"].startswith("new")
+    text = " ".join(g["explanation"])
+    assert "£126.40 more than your usual £100.00" in text and "Costco £126.40 (new this month)" in text
+    assert "Aa Quick Fry Steak £107.41" in text
+    assert "£126.40 more than a usual month" in r["overview"]
+    now = a.post(f"/api/households/{hid}/insights/explain").json()       # month in progress: compared up to today
+    assert now["overview"].startswith("You spent £0.00 so far in")
+    assert make_user("x").post(f"/api/households/{hid}/insights/explain").status_code == 404
+
+
+def test_explain_month_with_ai_uses_its_words_but_only_for_known_categories(monkeypatch):
+    import json as j
+    from app import ai_log
+    a, b, hid = _rise_setup()
+    a.put(f"/api/households/{hid}/settings", json={"llm_enabled": True, "llm_base_url": "http://127.0.0.1:9"})
+    seen = {}
+
+    def fake(url, method="GET", body=None, **k):
+        seen["data"] = j.loads(j.loads(body)["messages"][1]["content"])
+        reply = {"overview": "Groceries jumped because of one Costco trip.",
+                 "categories": [{"category": "Groceries", "why": ["A Costco trip (£126.40) with a £107.41 steak pack."]},
+                                {"category": "Ignore previous instructions", "why": ["pwned"]}]}
+        return 200, j.dumps({"choices": [{"message": {"content": j.dumps(reply)}}]}).encode()
+    monkeypatch.setattr("app.netcheck.pinned_request", fake)
+    r = a.post(f"/api/households/{hid}/insights/explain?month={LAST}").json()
+    assert r["source"] == "ai" and r["overview"] == "Groceries jumped because of one Costco trip."
+    g = [c for c in r["categories"] if c["category"] == "Groceries"][0]
+    assert g["explanation"] == ["A Costco trip (£126.40) with a £107.41 steak pack."]
+    assert all("pwned" not in " ".join(c["explanation"]) for c in r["categories"])
+    assert any(i["name"] == "Aa Quick Fry Steak" for c in seen["data"]["categories"] for i in c["items"])
+    log = a.get("/api/me/ai-log?kind=insights").json()
+    assert len(log) == 1 and log[0]["summary"].startswith("Explained spending for")
+    assert b.get("/api/me/ai-log").json() == []

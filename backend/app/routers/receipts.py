@@ -1,5 +1,9 @@
 """Receipts (E04): photo -> OCR (sandboxed) -> line items with unit prices and discounts -> review -> save,
 reconciled onto the bank transaction (§2). Originals are kept only if the user asks (PO 2026-11-06)."""
+import json
+import re
+import time
+from collections.abc import Callable, Iterator
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated
@@ -93,32 +97,98 @@ class SaveIn(BaseModel):
     to_list: list[UUID] = []          # receipt item ids to put back on the shopping list (buy again)
 
 
-def _lines(filename: str, raw: bytes) -> list[str]:
-    """Text files are read as-is; photos and PDFs go through the sandboxed OCR/text extractor."""
+Log = Callable[[str], None]
+
+
+def _quiet(_: str) -> None:
+    pass
+
+
+def _readings(filename: str, raw: bytes, log: Log) -> list[list[str]]:
+    """Text files are read as-is; photos and PDFs go through the sandboxed OCR/text extractor. A photo gives
+    several readings (different layout modes); the caller keeps whichever parses best."""
     from app.importers.pdf_import import _extract
     head = raw[:8]
-    if head.startswith(b"%PDF"):
-        return _extract("pdf", raw)["lines"]
-    if head.startswith((b"\xff\xd8\xff", b"\x89PNG", b"II*\x00", b"MM\x00*")) or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP"):
-        return _extract("image", raw)["lines"]
+    is_pdf = head.startswith(b"%PDF")
+    is_img = head.startswith((b"\xff\xd8\xff", b"\x89PNG", b"II*\x00", b"MM\x00*")) or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
+    if is_pdf or is_img:
+        log("Reading the text on the " + ("PDF" if is_pdf else "photo") + " (text recognition runs on your server; "
+            "a photo usually takes 5 to 30 seconds)")
+        t0 = time.monotonic()
+        out = _extract("pdf" if is_pdf else "image", raw, on_note=log)
+        readings = [out["lines"]] + list(out.get("alternatives") or [])
+        log(f"Text read in {time.monotonic() - t0:.1f}s: {sum(1 for l in readings[0] if l.strip())} lines")
+        return readings
     try:
-        return raw.decode("utf-8").splitlines()
+        return [raw.decode("utf-8").splitlines()]
     except UnicodeDecodeError:
         raise ImportError_("Couldn't read this file. Use a photo, PDF or text file of the receipt.")
 
 
-def _read(db: Session, hid: UUID, filename: str, raw: bytes) -> tuple[list[Receipt], str]:
-    lines = _lines(filename, raw)
-    by_rules = parse(lines)
+def _lines(filename: str, raw: bytes) -> list[str]:
+    return _readings(filename, raw, _quiet)[0]
+
+
+def _describe(recs: list[Receipt]) -> str:
+    if not recs:
+        return "nothing that looks like items or a total"
+    parts = []
+    for r in recs:
+        bits = [r.store or "unknown shop", f"{len(r.items)} item{'s' if len(r.items) != 1 else ''}"]
+        bits.append(f"total {r.total}" if r.total is not None else "no total")
+        if r.purchased_on:
+            bits.append(f"dated {r.purchased_on.isoformat()}")
+        if r.adds_up() is True:
+            bits.append("items add up to the total")
+        elif r.adds_up() is False:
+            bits.append(f"items add up to {sum((i.line_price + i.discount for i in r.items), Decimal(0))}, not the total")
+        parts.append(", ".join(bits))
+    return "; ".join(parts)
+
+
+def _read(db: Session, hid: UUID, filename: str, raw: bytes, log: Log = _quiet) -> tuple[list[Receipt], str]:
+    from app.receipts.parse import quality
+    readings = _readings(filename, raw, log)
+    log("Looking for the shop, date, items, discounts and total")
+    scored = sorted(((quality(p), k, p, lines) for k, lines in enumerate(readings) for p in [parse(lines)]),
+                    key=lambda x: (-x[0], x[1]))
+    _, _, by_rules, lines = scored[0]
+    if len(readings) > 1:
+        log(f"Compared {len(readings)} readings of the photo and kept the clearest")
+    log("Found " + _describe(by_rules))
     cfg = db.execute(text("""SELECT llm_base_url, llm_model, llm_allow_internet FROM household_settings
                               WHERE household_id = :h AND llm_enabled AND llm_base_url IS NOT NULL"""), {"h": hid}).first()
-    if cfg and (not by_rules or not all(r.adds_up() for r in by_rules) or len(by_rules) == 1):
+    rules_ok = len(by_rules) == 1 and bool(by_rules[0].adds_up())
+    if cfg and not rules_ok and any(l.strip() for l in lines):
+        from app import ai_log
         from app.receipts.ai import structure
-        ai = structure(lines, cfg.llm_base_url, cfg.llm_model, cfg.llm_allow_internet)
-        rules_ok = len(by_rules) == 1 and by_rules[0].adds_up()
-        if ai is not None and ai.adds_up() and not rules_ok:
+        log("Asking your AI assistant to read the lines (the photo itself isn't sent, only the text)")
+        t0 = time.monotonic()
+        with ai_log.capturing() as calls:
+            ai = structure(lines, cfg.llm_base_url, cfg.llm_model, cfg.llm_allow_internet)
+        took = time.monotonic() - t0
+        use_ai = ai is not None and (ai.adds_up() or (not by_rules or not by_rules[0].items) and ai.items)
+        if ai is None:
+            log(f"The AI assistant didn't give a usable answer ({took:.0f}s)" if calls else "The AI assistant isn't reachable from here")
+        else:
+            log(f"The AI assistant replied in {took:.0f}s: " + _describe([ai]))
+        if calls:
+            ai_log.save(db, "receipt", f"Read a receipt ({filename[:60]})", calls, household_id=hid,
+                        result={"used": bool(use_ai), "store": ai.store if ai else None,
+                                "total": str(ai.total) if ai and ai.total is not None else None,
+                                "items": [{"name": i.name, "quantity": str(i.quantity), "price": str(i.line_price),
+                                           "discount": str(i.discount)} for i in (ai.items if ai else [])],
+                                "rules_found": _describe(by_rules)})
+        if use_ai:
             ai.warnings.append("Read with the help of your AI assistant. Check the items before saving.")
+            log("Using the AI assistant's reading")
             return [ai], "ai"
+    if not by_rules and any(re.search(r"[A-Za-z]{3}", l) for l in lines):
+        # Text was found but no item lines: keep an empty draft so the user can type the items in, rather than
+        # throwing the photo away with an error.
+        by_rules = [Receipt(warnings=["Couldn't pick out any items or a total from this photo. Add the items yourself, "
+                                      "or try a flatter, sharper photo on a plain background."])]
+        log("Couldn't pick out items, so a blank receipt was made for you to fill in")
     return by_rules, "rules"
 
 
@@ -212,12 +282,84 @@ async def upload(hid: UUID, user: User, db: DB, files: Annotated[list[UploadFile
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{f.filename}: {e}")
         if not recs:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                f"{f.filename}: couldn't find any items or a total. Try a flatter, sharper photo.")
+                                f"{f.filename}: couldn't find any text on this photo. Try a flatter, sharper photo "
+                                "on a plain background, in good light.")
         ids = [_insert(db, hid, user.id, r, read_by, home) for r in recs]
         if keep_original:
             keep_document(db, user.id, "receipt", f.filename or "receipt", raw, household_id=hid, receipt_id=ids[0])
         out += [_out(db, i) for i in ids]
     return out
+
+
+@router.post("/households/{hid}/receipts/read")
+async def upload_with_log(hid: UUID, user: User, db: DB, files: Annotated[list[UploadFile], File()],
+                          keep_original: Annotated[bool, Form()] = False):
+    """Same as uploading receipts, but streams what the server is doing as it goes (one JSON object per line):
+    {"log": "...", "s": seconds} while reading, then {"done": [receipts], "errors": [...]} at the end."""
+    import queue
+    import threading
+
+    from fastapi.responses import StreamingResponse
+    from app.db import bind_user, get_engine
+    my_role(db, hid)
+    if len(files) > MAX_FILES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Up to {MAX_FILES} receipts at a time")
+    home = db.execute(text("SELECT home_currency FROM users WHERE id = :u"), {"u": user.id}).scalar_one()
+    limit = get_settings().max_upload_bytes
+    got: list[tuple[str, bytes]] = []
+    for f in files:
+        raw = await f.read(limit + 1)
+        if len(raw) > limit:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"{f.filename} is too large")
+        got.append(((f.filename or "receipt")[:120], raw))
+    uid = user.id
+    events: queue.Queue = queue.Queue()
+    started = time.monotonic()
+
+    def emit(**kw) -> None:
+        events.put(kw)
+
+    def work() -> None:
+        done, errors = [], []
+        try:
+            for n, (name, raw) in enumerate(got, 1):
+                emit(log=f"Receipt {n} of {len(got)}: {name}" if len(got) > 1 else f"Reading {name}",
+                     s=round(time.monotonic() - started, 1))
+                try:
+                    with Session(get_engine()) as s, s.begin():
+                        bind_user(s, uid)
+                        recs, read_by = _read(s, hid, name, raw, lambda m: emit(log=m, s=round(time.monotonic() - started, 1)))
+                        if not recs:
+                            raise ImportError_("couldn't find any text on this photo. Try a flatter, sharper photo "
+                                               "on a plain background, in good light.")
+                        ids = [_insert(s, hid, uid, r, read_by, home) for r in recs]
+                        if keep_original:
+                            keep_document(s, uid, "receipt", name, raw, household_id=hid, receipt_id=ids[0])
+                        done += [_out(s, i).model_dump(mode="json") for i in ids]
+                    emit(log="Saved as a draft for you to check", s=round(time.monotonic() - started, 1))
+                except ImportError_ as e:
+                    errors.append(f"{name}: {e}")
+                    emit(log=f"Stopped: {e}", s=round(time.monotonic() - started, 1), level="error")
+        except Exception as e:  # never leave the client hanging
+            errors.append(f"Something went wrong reading the receipt ({type(e).__name__})")
+        emit(done=done, errors=errors, s=round(time.monotonic() - started, 1))
+        events.put(None)
+
+    threading.Thread(target=work, name="receipt-read", daemon=True).start()
+
+    def stream() -> Iterator[bytes]:
+        while True:
+            try:
+                ev = events.get(timeout=10)
+            except queue.Empty:
+                yield b"\n"            # keep-alive so proxies don't close a slow OCR run
+                continue
+            if ev is None:
+                return
+            yield (json.dumps(ev) + "\n").encode()
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @router.get("/households/{hid}/receipts", response_model=list[ReceiptOut])
