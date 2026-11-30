@@ -50,7 +50,7 @@ export function MerchantLogo({ tx, size = 40 }: { tx: Tx; size?: number }) {
   return <span className="logo plain" aria-hidden="true" style={style}>{emoji && emoji !== "•" ? emoji : initials(name)}</span>;
 }
 
-const TYPE_ICON: Record<Account["type"], string> = { bank: "🏦", card: "💳", cash: "👛", savings: "🐖" };
+const TYPE_ICON: Record<Account["type"], string> = { bank: "🏦", card: "💳", cash: "👛", savings: "🐖", loan: "📄", mortgage: "🏠", investment: "📈" };
 
 /** Account picture: your upload -> your icon -> the bank's real logo (if shop logos are on) -> bank badge -> type icon. */
 export function AccountLogo({ a, size = 40 }: { a: Pick<Account, "id" | "name" | "type" | "icon" | "logo_at" | "brand" | "brand_color" | "institution">; size?: number }) {

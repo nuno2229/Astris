@@ -90,7 +90,7 @@ function DeleteImports({ accounts }: { accounts: Account[] }) {
 }
 
 /** A closed red button that opens into an explanation, the word to type (and the password), then runs. */
-function Danger({ title, button, word, password, explain, run }: {
+export function Danger({ title, button, word, password, explain, run }: {
   title: string; button: string; word: string; password?: boolean; explain: ReactNode;
   run: (word: string, password: string) => Promise<string>;
 }) {

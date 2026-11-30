@@ -222,3 +222,96 @@ async def wipe_server(body: PasswordConfirm, user: User, db: DB):
     if not await run_in_threadpool(_wipe_job):
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Wipe failed; nothing was lost (see the pre-wipe backup)")
     return {"status": "wiped", "backup": p.name}
+
+
+# ---------- users and households, for the server admin (E28-04) ----------
+
+class AdminUserOut(BaseModel):
+    id: UUID
+    email: str
+    display_name: str
+    is_server_admin: bool
+    created_at: datetime
+    last_seen_at: datetime | None
+    two_step: bool
+    households: int
+    accounts: int
+    transactions: int
+    is_me: bool = False
+
+
+class AdminHouseholdOut(BaseModel):
+    id: UUID
+    name: str
+    created_at: datetime
+    owner_name: str | None
+    owner_id: UUID | None
+    members: int
+    accounts: int
+    member_names: list[str]
+
+
+class AdminDeleteIn(BaseModel):
+    confirm: str = Field(max_length=320)          # the user's email, or the household's name
+    password: str = Field(min_length=1, max_length=200)
+
+
+class AdminDeleteOut(BaseModel):
+    backup: str                                   # taken just before the delete
+    handed_over: int = 0                          # households that got a new owner
+
+
+@router.get("/server/users", response_model=list[AdminUserOut])
+def admin_users(user: User, db: DB):
+    """Everyone on this server: who they are and how much they have, never their transactions."""
+    _require_admin(db, user)
+    return [AdminUserOut(**r._mapping, is_me=r.id == user.id) for r in db.execute(text("SELECT * FROM admin_users()"))]
+
+
+@router.get("/server/households", response_model=list[AdminHouseholdOut])
+def admin_households(user: User, db: DB):
+    _require_admin(db, user)
+    return [AdminHouseholdOut(**r._mapping) for r in db.execute(text("SELECT * FROM admin_households()"))]
+
+
+async def _backup_first(db, user, what: str) -> str:
+    p = await run_in_threadpool(backup.create, "before-delete")
+    audit.log(db, user.id, "server.backup", "server", f"Backup created before deleting {what}: {p.name}")
+    return p.name
+
+
+@router.post("/server/users/{uid}/delete", response_model=AdminDeleteOut)
+async def admin_delete_user(uid: UUID, body: AdminDeleteIn, user: User, db: DB):
+    """Delete someone's account and everything that's theirs. Type their email; needs your password; a backup is
+    taken first. Households they owned pass to the next member, or go if they were alone."""
+    _require_admin(db, user)
+    if uid == user.id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "To delete your own account use Settings → Account")
+    target = next((u for u in db.execute(text("SELECT * FROM admin_users()")) if u.id == uid), None)
+    if target is None:
+        raise not_found("User not found")
+    _confirm(body.confirm.lower(), target.email.lower())
+    check_password(db, user, body.password)
+    name = await _backup_first(db, user, target.display_name)
+    handed = db.execute(text("SELECT * FROM admin_delete_user(:t)"), {"t": uid}).all()
+    audit.log(db, user.id, "server.user_delete", "server",
+              f"Deleted {target.display_name}'s account ({target.accounts} accounts, {target.transactions} transactions)")
+    log.warning("server admin deleted user %s", uid)
+    return AdminDeleteOut(backup=name, handed_over=len(handed))
+
+
+@router.post("/server/households/{hid}/delete", response_model=AdminDeleteOut)
+async def admin_delete_household(hid: UUID, body: AdminDeleteIn, user: User, db: DB):
+    """Delete a household (its budgets, goals, lists, pantry, settings and shares). Members keep their own
+    accounts and transactions. Type its name; needs your password; a backup is taken first."""
+    _require_admin(db, user)
+    target = next((h for h in db.execute(text("SELECT * FROM admin_households()")) if h.id == hid), None)
+    if target is None:
+        raise not_found("Household not found")
+    _confirm(body.confirm, target.name)
+    check_password(db, user, body.password)
+    name = await _backup_first(db, user, target.name)
+    db.execute(text("SELECT admin_delete_household(:h)"), {"h": hid})
+    audit.log(db, user.id, "server.household_delete", "server", f"Deleted household {target.name} ({target.members} members)")
+    log.warning("server admin deleted household %s", hid)
+    return AdminDeleteOut(backup=name)

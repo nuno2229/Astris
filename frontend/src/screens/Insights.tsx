@@ -191,7 +191,7 @@ function NetWorthSection({ household }: { household: Household }) {
         <div className="row muted small" style={{ justifyContent: "space-between" }}><span>{mname(d.points[0].month)}</span><span>Now</span></div>
         <ul className="list" style={{ background: "var(--bg)" }}>
           {d.accounts.map((a) => (
-            <li key={a.id}><div className="main"><div className="title">{a.name}</div><div className="meta">{a.owner}'s{a.type === "card" ? ", owed" : ""}</div></div>
+            <li key={a.id}><div className="main"><div className="title">{a.name}</div><div className="meta">{a.owner}'s{["card", "loan", "mortgage"].includes(a.type) ? ", owed" : ""}</div></div>
               <div className={"amt" + (a.in_home !== null && Number(a.in_home) < 0 ? "" : " in")}>{a.balance === null ? "—" : money(a.in_home ?? a.balance, a.in_home !== null ? d.currency : a.currency)}</div></li>
           ))}
         </ul>

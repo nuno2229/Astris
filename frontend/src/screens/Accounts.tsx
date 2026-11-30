@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Account, api, Household, HouseholdAccount, money } from "../api";
+import { Account, AccountType, api, Household, HouseholdAccount, money } from "../api";
+import { Meter } from "./Goals";
 import type { Ctx } from "../App";
 import CashWallet from "./CashWallet";
 import ReconcileSheet from "./Reconcile";
@@ -11,7 +12,89 @@ const SHARE_HELP: Record<Share, string> = {
   include: "Members can see it, and its spending counts in household totals.",
   hide: "Members can see it, but its spending is shown apart from household totals.",
 };
-const TYPE_LABEL = { bank: "Bank account", card: "Card", savings: "Savings", cash: "Cash" } as const;
+export const TYPE_LABEL: Record<AccountType, string> = { bank: "Current account", card: "Credit card", savings: "Savings", cash: "Cash",
+  loan: "Loan", mortgage: "Mortgage", investment: "Investment" };
+const TYPES = Object.keys(TYPE_LABEL) as AccountType[];
+const OWED: AccountType[] = ["card", "loan", "mortgage"];
+const day = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const ordinal = (n: number) => n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
+
+function TypeSelect({ value, onChange }: { value: AccountType; onChange: (t: AccountType) => void }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value as AccountType)}>
+      {TYPES.map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
+    </select>
+  );
+}
+
+interface CardForm { credit_limit: string; statement_day: string; due_day: string; pays_in_full: boolean; interest_rate: string }
+const cardForm = (a?: Account): CardForm => ({ credit_limit: a?.credit_limit ? String(Number(a.credit_limit)) : "",
+  statement_day: a?.statement_day ? String(a.statement_day) : "", due_day: a?.due_day ? String(a.due_day) : "",
+  pays_in_full: a?.pays_in_full ?? true, interest_rate: a?.interest_rate ? String(Number(a.interest_rate)) : "" });
+const cardBody = (t: AccountType, f: CardForm) => t === "card"
+  ? { credit_limit: f.credit_limit || null, statement_day: f.statement_day ? Number(f.statement_day) : null,
+      due_day: f.due_day ? Number(f.due_day) : null, pays_in_full: f.pays_in_full, interest_rate: f.interest_rate || null }
+  : OWED.includes(t) ? { interest_rate: f.interest_rate || null } : {};
+
+/** Credit limit, statement and due days, pay in full (cards); interest rate (cards, loans, mortgages). */
+function CardFields({ type, f, set }: { type: AccountType; f: CardForm; set: (f: CardForm) => void }) {
+  if (!OWED.includes(type)) return null;
+  const days = Array.from({ length: 31 }, (_, i) => i + 1);
+  return (
+    <fieldset className="stack card-fields" style={{ gap: 10 }}>
+      <legend className="small muted">{type === "card" ? "Card details (optional)" : "Details (optional)"}</legend>
+      {type === "card" && <>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          <label style={{ flex: "1 1 140px" }}>Credit limit<input inputMode="decimal" value={f.credit_limit} placeholder="e.g. 3000"
+            onChange={(e) => set({ ...f, credit_limit: e.target.value })} /></label>
+          <label style={{ flex: "1 1 140px" }}>Statement closes on the
+            <select value={f.statement_day} onChange={(e) => set({ ...f, statement_day: e.target.value })}>
+              <option value="">Not set</option>{days.map((d) => <option key={d} value={d}>{ordinal(d)}</option>)}
+            </select></label>
+          <label style={{ flex: "1 1 140px" }}>Payment due on the
+            <select value={f.due_day} onChange={(e) => set({ ...f, due_day: e.target.value })}>
+              <option value="">Not set</option>{days.map((d) => <option key={d} value={d}>{ordinal(d)}</option>)}
+            </select></label>
+        </div>
+        <label className="row small" style={{ gap: 8, flexWrap: "nowrap" }}>
+          <input type="checkbox" checked={f.pays_in_full} onChange={(e) => set({ ...f, pays_in_full: e.target.checked })} style={{ width: "auto" }} />
+          I pay the full statement each month
+        </label>
+      </>}
+      <label style={{ maxWidth: 220 }}>Interest rate (APR %)<input inputMode="decimal" value={f.interest_rate} placeholder="e.g. 24.9"
+        onChange={(e) => set({ ...f, interest_rate: e.target.value })} /></label>
+      {type === "card" && <p className="muted small" style={{ margin: 0 }}>Paying the card from your current account counts as a transfer, not spending. Interest and fees go under Fees &amp; charges.</p>}
+    </fieldset>
+  );
+}
+
+/** What you owe, credit left, this statement and when it's due (v0.4.0). */
+function CardStatus({ a }: { a: Account }) {
+  const c = a.card;
+  if (!c) return null;
+  const used = c.used != null ? Number(c.used) : null;
+  return (
+    <div className="stack card-status" style={{ gap: 8 }}>
+      {used != null && <>
+        <Meter value={used} label={`${a.name} credit used`} />
+        <div className="row small" style={{ justifyContent: "space-between" }}>
+          <span>{money(c.owed, a.currency)} used of {money(a.credit_limit, a.currency)}</span>
+          <span className="muted">{money(c.available, a.currency)} left</span>
+        </div>
+      </>}
+      {c.last_statement && (
+        <div className="small muted">Statement closed {day(c.last_statement)}{c.statement_owed != null ? `, ${money(c.statement_owed, a.currency)} owed then` : ""}.
+          {" "}Since then: {money(c.spent_since, a.currency)} spent, {money(c.paid_since, a.currency)} paid. Next statement {c.next_statement ? day(c.next_statement) : "not known"}.</div>
+      )}
+      {c.due_on && (
+        <div className={"small" + (c.overdue ? " flag" : "")}>
+          {c.overdue ? "Payment overdue since " : "Payment due "}{day(c.due_on)}
+          {c.due_amount != null ? (Number(c.due_amount) > 0 ? `: ${money(c.due_amount, a.currency)} left to pay${a.pays_in_full === false ? " (at least the minimum)" : ""}` : ": paid") : ""}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Accounts({ ctx, household }: { ctx: Ctx; household: Household }) {
   const [mine, setMine] = useState<Account[]>([]);
@@ -66,7 +149,7 @@ export default function Accounts({ ctx, household }: { ctx: Ctx; household: Hous
                     ? `${a.owner_name} left; their transactions up to ${new Date(a.until + "T00:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })} still count`
                     : `${a.owner_name}'s, ${a.attribution === "include" ? "counted in totals" : "kept separate"}`}</div>
                 </div>
-                <div className="amt">{money(a.balance, a.currency)}</div>
+                <div className="amt">{a.liability && a.balance != null ? `${money(Math.max(0, -Number(a.balance)), a.currency)} owed` : money(a.balance, a.currency)}</div>
               </li>
             ))}
           </ul>
@@ -91,12 +174,15 @@ function AccountCard({ account: a, household, share, onShare, onChanged }: {
             <div className="muted small">{TYPE_LABEL[a.type]} in {a.currency}{a.institution ? ` at ${a.institution}` : ""}</div>
           </div>
         </div>
-        <div className="acct-bal" title="Latest balance from imported statements">{money(a.balance, a.currency)}</div>
+        <div className="acct-bal" title={a.liability ? "What you owe" : "Latest balance"}>
+          {a.liability && a.balance != null ? <>{money(Math.max(0, -Number(a.balance)), a.currency)}<div className="muted small" style={{ fontWeight: 400 }}>owed</div></> : money(a.balance, a.currency)}
+        </div>
       </div>
+      <CardStatus a={a} />
       {a.is_mine && (editing
         ? <EditAccount a={a} onDone={() => { setEditing(false); onChanged(); }} onCancel={() => setEditing(false)} />
         : <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-            <button className="btn quiet" onClick={() => setEditing(true)}>Edit name, icon or logo</button>
+            <button className="btn quiet" onClick={() => setEditing(true)}>{a.type === "card" ? "Edit card details, name or logo" : "Edit name, type or logo"}</button>
             {a.type !== "cash" && <button className="btn quiet" onClick={() => setReconciling(true)}>Reconcile</button>}
           </div>)}
       {reconciling && <ReconcileSheet a={a} onClose={() => { setReconciling(false); onChanged(); }} />}
@@ -111,7 +197,7 @@ function AccountCard({ account: a, household, share, onShare, onChanged }: {
       </div>
       {a.is_mine && <AiChoice account={a} household={household} />}
       {a.is_mine && <KeptHistory account={a} />}
-      {a.type === "savings" && a.is_mine && <SavingsStart a={a} onChanged={onChanged} />}
+      {a.type !== "cash" && a.is_mine && <SavingsStart a={a} onChanged={onChanged} />}
       {a.type === "cash" ? <CashWallet a={a} onChanged={onChanged} /> : a.type === "savings" ? null : <>
       <a className="btn" href={`#/import/${a.id}`}>Import statements</a>
       <p className="muted small" style={{ marginTop: -6 }}>CSV, OFX, MT940 or PDF from your bank, or a photo of a paper statement.</p>
@@ -121,11 +207,12 @@ function AccountCard({ account: a, household, share, onShare, onChanged }: {
 }
 
 function AddAccount({ currency, onDone, onCancel }: { currency: string; onDone: () => void; onCancel: () => void }) {
-  const [f, setF] = useState({ name: "", type: "bank", currency, institution: "" });
+  const [f, setF] = useState<{ name: string; type: AccountType; currency: string; institution: string }>({ name: "", type: "bank", currency, institution: "" });
+  const [cf, setCf] = useState<CardForm>(cardForm());
   const [error, setError] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setError("");
-    try { await api.post("/api/accounts", { ...f, institution: f.institution || null }); onDone(); }
+    try { await api.post("/api/accounts", { ...f, institution: f.institution || null, ...cardBody(f.type, cf) }); onDone(); }
     catch (err) { setError((err as Error).message); }
   };
   return (
@@ -133,15 +220,14 @@ function AddAccount({ currency, onDone, onCancel }: { currency: string; onDone: 
       <label>Name<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required maxLength={100} placeholder="e.g. Joint current" /></label>
       <div className="row" style={{ flexWrap: "nowrap" }}>
         <label style={{ flex: 1 }}>Type
-          <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
-            <option value="bank">Bank</option><option value="card">Card</option><option value="cash">Cash</option>
-          </select>
+          <TypeSelect value={f.type} onChange={(t) => setF({ ...f, type: t })} />
         </label>
         <label style={{ width: 110 }}>Currency
           <input value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} pattern="[A-Za-z]{3}" maxLength={3} required />
         </label>
       </div>
-      <label>Bank (optional)<input value={f.institution} onChange={(e) => setF({ ...f, institution: e.target.value })} maxLength={100} /></label>
+      <label>Bank or provider (optional)<input value={f.institution} onChange={(e) => setF({ ...f, institution: e.target.value })} maxLength={100} /></label>
+      <CardFields type={f.type} f={cf} set={setCf} />
       {error && <div className="error" role="alert">{error}</div>}
       <div className="row"><button className="btn primary">Add</button><button type="button" className="btn quiet" onClick={onCancel}>Cancel</button></div>
     </form>
@@ -194,16 +280,21 @@ function KeptHistory({ account: a }: { account: Account }) {
   );
 }
 
-/** Savings pots/savers are only seen through moves on statements: tell Astris what was in it on a date, once. */
+/** Savings pots/savers, loans, mortgages, investments (and any account without balances on its statements):
+ *  tell Astris what was in it, or what you owed, on a date, once. Moves since are added on. */
 function SavingsStart({ a, onChanged }: { a: Account; onChanged: () => void }) {
+  const owed = !!a.liability;
+  const sign = owed ? -1 : 1;
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState({ balance: a.opening_balance && Number(a.opening_balance) ? String(Number(a.opening_balance)) : "", date: a.opening_date ?? "" });
+  const [f, setF] = useState({ balance: a.opening_balance && Number(a.opening_balance) ? String(sign * Number(a.opening_balance)) : "", date: a.opening_date ?? "" });
+  if (a.type === "bank" && a.balance != null && !a.opening_date) return null;   // statements already give the balance
+  if (a.type === "card" && a.balance != null && !a.opening_date && !open) return null;
   const [error, setError] = useState("");
   if (!open) {
     return (
       <div className="row small" style={{ justifyContent: "space-between" }}>
-        <span className="muted">{a.opening_date ? `Started from ${money(a.opening_balance, a.currency)} on ${new Date(a.opening_date + "T00:00:00").toLocaleDateString()}, plus moves since.`
-          : "The balance counts moves seen on your statements. Set what was in it on a date to make it exact."}</span>
+        <span className="muted">{a.opening_date ? `Started from ${money(sign * Number(a.opening_balance), a.currency)}${owed ? " owed" : ""} on ${new Date(a.opening_date + "T00:00:00").toLocaleDateString()}, plus moves since.`
+          : owed ? "Set what you owed on a date. Payments and spending since are added on." : "The balance counts moves seen on your statements. Set what was in it on a date to make it exact."}</span>
         <button className="btn quiet" onClick={() => setOpen(true)}>{a.opening_date ? "Change" : "Set balance"}</button>
       </div>
     );
@@ -211,11 +302,11 @@ function SavingsStart({ a, onChanged }: { a: Account; onChanged: () => void }) {
   return (
     <form className="stack" style={{ gap: 8 }} onSubmit={async (e) => {
       e.preventDefault(); setError("");
-      try { await api.put(`/api/accounts/${a.id}/opening`, { balance: f.balance, date: f.date }); setOpen(false); onChanged(); }
+      try { await api.put(`/api/accounts/${a.id}/opening`, { balance: (sign * Number(f.balance)).toFixed(2), date: f.date }); setOpen(false); onChanged(); }
       catch (err) { setError((err as Error).message); }
     }}>
       <div className="row" style={{ flexWrap: "nowrap" }}>
-        <label style={{ flex: 1 }}>Balance<input inputMode="decimal" value={f.balance} onChange={(e) => setF({ ...f, balance: e.target.value })} required /></label>
+        <label style={{ flex: 1 }}>{owed ? "Owed" : "Balance"}<input inputMode="decimal" value={f.balance} onChange={(e) => setF({ ...f, balance: e.target.value })} required /></label>
         <label style={{ flex: 1 }}>On<input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} required /></label>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
@@ -229,7 +320,8 @@ function EditAccount({ a, onDone, onCancel }: { a: Account; onDone: () => void; 
   const [name, setName] = useState(a.name);
   const [bank, setBank] = useState(a.institution ?? "");
   const [icon, setIcon] = useState<string | null>(a.icon ?? null);
-  const [type, setType] = useState<Account["type"]>(a.type);
+  const [type, setType] = useState<AccountType>(a.type);
+  const [cf, setCf] = useState<CardForm>(cardForm(a));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -237,7 +329,7 @@ function EditAccount({ a, onDone, onCancel }: { a: Account; onDone: () => void; 
     setError(""); setBusy(true);
     try { await fn(); onDone(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  const save = (e: FormEvent) => { e.preventDefault(); run(() => api.patch(`/api/accounts/${a.id}`, { name, institution: bank || null, icon, type })); };
+  const save = (e: FormEvent) => { e.preventDefault(); run(() => api.patch(`/api/accounts/${a.id}`, { name, institution: bank || null, icon, type, ...cardBody(type, cf) })); };
   const upload = (f: File) => { const fd = new FormData(); fd.append("file", f); run(() => api.put(`/api/accounts/${a.id}/logo`, fd)); };
   const remove = () => {
     const typed = prompt(`Delete ${a.name} and every transaction imported into it? This can't be undone. Type the account name to confirm.`);
@@ -250,11 +342,9 @@ function EditAccount({ a, onDone, onCancel }: { a: Account; onDone: () => void; 
       <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>
       <label>Bank (optional)<input value={bank} onChange={(e) => setBank(e.target.value)} maxLength={100} placeholder="e.g. Monzo, Barclays" /></label>
       <label>Type
-        <select value={type} onChange={(e) => setType(e.target.value as Account["type"])}>
-          <option value="bank">Bank account</option><option value="card">Card</option>
-          <option value="savings">Savings</option><option value="cash">Cash</option>
-        </select>
+        <TypeSelect value={type} onChange={setType} />
       </label>
+      <CardFields type={type} f={cf} set={setCf} />
       <div className="stack" style={{ gap: 6 }}>
         <span className="small muted">Icon <span className="muted">(leave unpicked to use your bank's logo)</span></span>
         <div className="icon-grid" role="group" aria-label="Icon">

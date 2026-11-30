@@ -79,9 +79,22 @@ class AcceptInviteIn(BaseModel):
     code: str = Field(min_length=10, max_length=100)
 
 
-class AccountIn(BaseModel):
+AccountType = Literal["bank", "card", "cash", "savings", "loan", "mortgage", "investment"]
+LIABILITY_TYPES = ("card", "loan", "mortgage")     # money owed: shown as what you owe, negative in net worth
+
+
+class CardFields(BaseModel):
+    """Credit card details (v0.4.0). Leave out to keep; null clears."""
+    credit_limit: Decimal | None = Field(default=None, ge=0, lt=Decimal("1e12"), decimal_places=2)
+    statement_day: int | None = Field(default=None, ge=1, le=31)   # the day each statement closes
+    due_day: int | None = Field(default=None, ge=1, le=31)         # the day the payment is due
+    pays_in_full: bool | None = None                               # pay the whole statement each month
+    interest_rate: Decimal | None = Field(default=None, ge=0, lt=1000, decimal_places=3)   # APR %, for information
+
+
+class AccountIn(CardFields):
     name: str = Field(min_length=1, max_length=100)
-    type: Literal["bank", "card", "cash", "savings"]
+    type: AccountType
     currency: str = Currency
     institution: str | None = Field(default=None, max_length=100)
 
@@ -91,12 +104,12 @@ class AccountIn(BaseModel):
         return v.upper() if isinstance(v, str) else v
 
 
-class AccountUpdate(BaseModel):
+class AccountUpdate(CardFields):
     """Leave a field out to keep it. icon null clears it; institution null/"" clears it; name can't be blank."""
     name: str | None = Field(default=None, min_length=1, max_length=100)
     institution: str | None = Field(default=None, max_length=100)
     icon: str | None = Field(default=None, max_length=16)
-    type: Literal["bank", "card", "cash", "savings"] | None = None   # can change after creating (v0.3.0)
+    type: AccountType | None = None   # can change after creating (v0.3.0)
 
     @field_validator("name")
     @classmethod
@@ -112,6 +125,20 @@ class AccountUpdate(BaseModel):
     @classmethod
     def _blank(cls, v: str | None) -> str | None:
         return (v.strip() or None) if isinstance(v, str) else v
+
+
+class CardSummary(BaseModel):
+    owed: Decimal                      # what you owe now (positive)
+    available: Decimal | None          # credit left: limit - owed
+    used: Decimal | None               # 0..1 of the limit
+    last_statement: date | None        # when the last statement closed
+    next_statement: date | None
+    statement_owed: Decimal | None     # what you owed when it closed
+    paid_since: Decimal                # payments into the card since it closed
+    spent_since: Decimal               # purchases since it closed
+    due_on: date | None                # next payment due date
+    due_amount: Decimal | None         # left to pay on that statement (pay in full), None if not known
+    overdue: bool = False
 
 
 class AccountOut(BaseModel):
@@ -132,9 +159,17 @@ class AccountOut(BaseModel):
     logo_at: datetime | None = None  # set when the owner uploaded a logo: GET /api/accounts/{id}/logo?v=<logo_at>
     brand: str | None = None         # bank/card brand from the bank name or account name (app.brands)
     brand_color: str | None = None
+    liability: bool = False          # card, loan or mortgage: balance is what you owe
+    credit_limit: Decimal | None = None
+    statement_day: int | None = None
+    due_day: int | None = None
+    pays_in_full: bool | None = None
+    interest_rate: Decimal | None = None
+    card: "CardSummary | None" = None   # filled in for credit cards the caller can see
 
     @model_validator(mode="after")
     def _brand(self):
+        self.liability = self.type in LIABILITY_TYPES
         if self.brand is None:
             from app.brands import BRANDS, brand_for
             self.brand = brand_for(self.institution, self.name)

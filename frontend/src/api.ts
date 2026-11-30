@@ -35,10 +35,16 @@ export interface Member { user_id: string; display_name: string; email: string; 
 export interface HouseholdDetail extends Household { members: Member[] }
 export interface Invite { id: string; email: string | null; role: Role; created_at: string; expires_at: string;
   accepted_at: string | null; revoked_at: string | null; code?: string }
-export interface Account { id: string; name: string; type: "bank" | "card" | "cash" | "savings"; currency: string;
+export type AccountType = "bank" | "card" | "cash" | "savings" | "loan" | "mortgage" | "investment";
+export interface CardSummary { owed: string; available: string | null; used: string | null; last_statement: string | null;
+  next_statement: string | null; statement_owed: string | null; paid_since: string; spent_since: string;
+  due_on: string | null; due_amount: string | null; overdue: boolean }
+export interface Account { id: string; name: string; type: AccountType; currency: string;
   institution: string | null; owner_user_id: string; owner_name: string; is_mine: boolean; balance: string | null;
   opening_balance: string; opening_date: string | null; icon?: string | null; logo_at?: string | null;
-  brand?: string | null; brand_color?: string | null }
+  brand?: string | null; brand_color?: string | null;
+  liability?: boolean; credit_limit?: string | null; statement_day?: number | null; due_day?: number | null;
+  pays_in_full?: boolean | null; interest_rate?: string | null; card?: CardSummary | null }
 export interface HouseholdAccount extends Account { attribution: "include" | "hide"; until?: string | null }
 export interface Tx { id: string; account_id: string; posted_on: string; amount: string; currency: string;
   description: string; merchant: string | null; counterparty: string | null; category: string | null;
@@ -52,6 +58,7 @@ export interface Totals { currency: string; spent: string; received: string; spe
 export interface Summary { household_id: string; period_start: string; period_end: string; included: Totals[];
   excluded: Totals[]; accounts_included: number; accounts_excluded: number; recent: Tx[]; needs_review: number;
   upcoming: Recurring[]; missed: Recurring[]; scheduled?: CalendarItem[];
+  cards_due?: { account_id: string; name: string; currency: string; due_on: string; amount: string | null; overdue: boolean; pays_in_full: boolean | null }[];
   goals: { id: string; name: string; target: string; currency: string; saved: string; progress: string; achieved: boolean;
     deadline: string | null; on_track: boolean | null; projected_date: string | null }[];
   budgets: { id: string; label: string; scope: string; period: "daily" | "weekly" | "monthly"; amount: string; currency: string;

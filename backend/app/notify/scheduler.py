@@ -50,6 +50,14 @@ def events_for(db: Session, user: UUID, today: date | None = None) -> list[dict]
                 elif a.kind == "charged_after_cancel" and want["cancelled_charges"]:
                     out.append({"key": f"cac:{s.id}:{s.cancelled_on}",
                                 "minimal": "A cancelled subscription charged you again.", "detailed": f"{s.provider}: {a.text}"})
+        if want["renewals"]:
+            from app.cards import due_soon
+            for c in due_soon(db, h.id, today, renew_days):
+                amt = f" ({_money(c['amount'], c['currency'])})" if c["amount"] else ""
+                out.append({"key": f"card_due:{c['account_id']}:{c['due_on']}",
+                            "minimal": "A credit card payment is due soon." if not c["overdue"] else "A credit card payment is overdue.",
+                            "detailed": f"{c['name']} payment{amt} " + ("was due " + f"{c['due_on']:%-d %b}" if c["overdue"]
+                                                                        else f"is due {_when(c['due_on'], today)}") + f" ({h.name})."})
         if want["budgets"]:
             from app.routers.budgets import visible_budgets
             for b in visible_budgets(db, h.id, user):

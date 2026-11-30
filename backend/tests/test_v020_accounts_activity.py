@@ -198,7 +198,7 @@ def test_account_type_change_and_bank_brand(monkeypatch):
     assert (acc["brand"], acc["brand_color"]) == ("monzo", "#ff4f40")
     r = a.patch(f"/api/accounts/{acc['id']}", json={"type": "savings"})
     assert r.status_code == 200 and r.json()["type"] == "savings"
-    assert a.patch(f"/api/accounts/{acc['id']}", json={"type": "loan"}).status_code == 422
+    assert a.patch(f"/api/accounts/{acc['id']}", json={"type": "pension"}).status_code == 422   # loan is a type since v0.4.0
     assert a.patch(f"/api/accounts/{acc['id']}", json={"type": None}).json()["type"] == "savings"
     monkeypatch.setattr("app.logos.fetch_brand_logo", lambda domain: png(64, 64))
     a.put(f"/api/households/{hid}/settings/merchant-logos", json={"enabled": True})

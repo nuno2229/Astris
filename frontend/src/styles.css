@@ -445,3 +445,11 @@ details.section > .stack { padding-bottom: 14px; }
 .bulkbar .row { flex-wrap: wrap; gap: 8px; }
 .bulkbar select, .bulkbar input { flex: 1 1 140px; min-width: 0; }
 @media (min-width: 900px) { .bulkbar { bottom: 16px; } }
+
+/* v0.4.0: card details and admin lists */
+.card-fields { border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 12px; padding: 12px; margin: 0; min-width: 0; }
+.card-fields legend { padding: 0 6px; }
+.networth-glance { color: inherit; }
+.networth-glance { text-decoration: none; }
+.admin-list li { display: flex; flex-direction: column; }
+.admin-list .main { min-width: 0; overflow-wrap: anywhere; }

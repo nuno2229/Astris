@@ -151,10 +151,20 @@ export default function Dashboard({ ctx, household }: { ctx: Ctx; household: Hou
       )}
 
       </div><div className="dash-side">
-      {(s.upcoming.length > 0 || (s.scheduled ?? []).length > 0) && (
+      <NetWorthGlance household={household} />
+      {(s.upcoming.length > 0 || (s.scheduled ?? []).length > 0 || (s.cards_due ?? []).length > 0) && (
         <>
           <h2>Coming up</h2>
           <ul className="list">
+            {(s.cards_due ?? []).map((c) => (
+              <li key={c.account_id}>
+                <div className="main">
+                  <div className="title">{c.name} payment</div>
+                  <div className={"meta" + (c.overdue ? " flag" : "")}>{c.overdue ? "Overdue since" : "Due"} {new Date(c.due_on + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}{c.pays_in_full === false ? ", at least the minimum" : ""}</div>
+                </div>
+                {c.amount && <div className="amt">{money(-Number(c.amount), c.currency, true)}</div>}
+              </li>
+            ))}
             {s.upcoming.map((r) => <RecurringRow key={r.id} r={r} />)}
             {(s.scheduled ?? []).map((c) => <CalendarRow key={c.id} c={c} />)}
           </ul>
@@ -258,5 +268,25 @@ function PeriodPicker({ value, onChange }: { value: Period; onChange: (p: Period
         </div>
       )}
     </div>
+  );
+}
+
+/** v0.4.0: what the household has, minus what it owes (cards, loans, mortgages), from accounts counted in totals. */
+function NetWorthGlance({ household }: { household: Household }) {
+  const [d, setD] = useState<{ currency: string; now: string | null; change_month: string | null;
+    accounts: { in_home: string | null }[] } | null>(null);
+  useEffect(() => { api.get<typeof d>(`/api/households/${household.id}/net-worth?months=2`).then(setD).catch(() => setD(null)); }, [household.id]);
+  if (!d || d.now === null) return null;
+  const vals = d.accounts.map((a) => Number(a.in_home ?? 0));
+  const have = vals.filter((v) => v > 0).reduce((x, y) => x + y, 0);
+  const owe = -vals.filter((v) => v < 0).reduce((x, y) => x + y, 0);
+  return (
+    <a className="panel stack networth-glance" href="#/insights" style={{ gap: 6 }} aria-label="Net worth">
+      <div className="acct-head"><span style={{ fontWeight: 600 }}>Net worth</span><span className="acct-bal">{money(d.now, d.currency)}</span></div>
+      <div className="row small muted" style={{ justifyContent: "space-between" }}>
+        <span>You have {money(have, d.currency)}</span><span>You owe {money(owe, d.currency)}</span>
+      </div>
+      {d.change_month !== null && <span className="small muted">{Number(d.change_month) >= 0 ? "Up" : "Down"} {money(Math.abs(Number(d.change_month)), d.currency)} this month</span>}
+    </a>
   );
 }

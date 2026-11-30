@@ -287,7 +287,7 @@ def _balance_on(db: Session, acc, on: date) -> Decimal | None:
         if v is None:
             return None
         v = Decimal(v)
-        return -abs(v) if acc.type == "card" else v                 # a card's balance is money owed
+        return -abs(v) if acc.type in ("card", "loan", "mortgage") else v   # money owed
     opening_bal, opening_date = (acc.opening_balance, acc.opening_date) if not frozen else (0, None)   # later edits never show
     if opening_date and opening_date > cut:
         return None

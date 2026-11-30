@@ -20,8 +20,9 @@ from app.schemas import AccountIn, AccountOut, AccountUpdate, HouseholdAccountOu
 
 router = APIRouter(prefix="/api", tags=["accounts"])
 
-# Bank/card: latest running balance from statements (NULL if none). Cash wallet (E08): starting balance plus
-# every entry since the starting date.
+# Latest running balance from statements when the account has them (cards, loans and mortgages as money owed,
+# so negative); otherwise the starting balance plus every entry since its date (cash wallets E08, savings, and since
+# v0.4.0 any account given a starting balance).
 _ACCOUNT_SELECT = """
 SELECT a.id, a.name, a.type, a.currency, a.owner_user_id, u.display_name AS owner_name, a.icon, a.logo_at,
        (a.owner_user_id = :u) AS is_mine,
@@ -31,22 +32,40 @@ SELECT a.id, a.name, a.type, a.currency, a.owner_user_id, u.display_name AS owne
        CASE WHEN a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids()) THEN a.opening_date END AS opening_date,
        CASE WHEN a.owner_user_id = :u THEN a.ai_household_id END AS ai_household_id,
        (a.owner_user_id = :u AND a.ai_off) AS ai_off,
+       CASE WHEN (a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids())) THEN a.credit_limit END AS credit_limit,
+       CASE WHEN (a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids())) THEN a.statement_day END AS statement_day,
+       CASE WHEN (a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids())) THEN a.due_day END AS due_day,
+       CASE WHEN (a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids())) THEN a.pays_in_full END AS pays_in_full,
+       CASE WHEN (a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids())) THEN a.interest_rate END AS interest_rate,
        CASE WHEN a.type IN ('cash', 'savings') AND NOT (a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids())) THEN NULL
             WHEN a.type IN ('cash', 'savings') THEN
             a.opening_balance + COALESCE((SELECT sum(t.amount) FROM transactions t WHERE t.account_id = a.id
                                            AND (a.opening_date IS NULL OR t.posted_on >= a.opening_date)), 0)
-       ELSE (SELECT t.running_balance FROM transactions t
-              WHERE t.account_id = a.id AND t.running_balance IS NOT NULL
-              ORDER BY t.posted_on DESC, t.created_at DESC LIMIT 1) END AS balance
+            WHEN EXISTS (SELECT 1 FROM transactions t WHERE t.account_id = a.id AND t.running_balance IS NOT NULL) THEN
+              (SELECT CASE WHEN a.type IN ('card', 'loan', 'mortgage') THEN -abs(t.running_balance) ELSE t.running_balance END
+                 FROM transactions t WHERE t.account_id = a.id AND t.running_balance IS NOT NULL
+                ORDER BY t.posted_on DESC, t.created_at DESC LIMIT 1)
+            WHEN NOT (a.owner_user_id = :u OR a.id IN (SELECT app_visible_account_ids())) OR (a.opening_date IS NULL AND a.opening_balance = 0) THEN NULL
+            ELSE a.opening_balance + COALESCE((SELECT sum(t.amount) FROM transactions t WHERE t.account_id = a.id
+                                           AND (a.opening_date IS NULL OR t.posted_on >= a.opening_date)), 0)
+       END AS balance
   FROM accounts a JOIN users u ON u.id = a.owner_user_id
 """
+
+
+def _out(db, row, cls=AccountOut):
+    acc = cls(**row._mapping)
+    if acc.type == "card" and acc.balance is not None:
+        from app.cards import summary
+        acc.card = summary(db, acc)
+    return acc
 
 
 def get_account(db: DB, user: User, aid: UUID) -> AccountOut:
     row = db.execute(text(_ACCOUNT_SELECT + " WHERE a.id = :a"), {"u": user.id, "a": aid}).first()
     if row is None:
         raise not_found("Account not found")
-    return AccountOut(**row._mapping)
+    return _out(db, row)
 
 
 def require_own_account(db: DB, user: User, aid: UUID) -> AccountOut:
@@ -58,10 +77,12 @@ def require_own_account(db: DB, user: User, aid: UUID) -> AccountOut:
 
 @router.post("/accounts", response_model=AccountOut, status_code=201)
 def create_account(body: AccountIn, user: User, db: DB):
-    aid = db.execute(text("""INSERT INTO accounts (owner_user_id, name, type, currency, institution)
-                             VALUES (:u, :n, :t, :c, :i) RETURNING id"""),
+    aid = db.execute(text("""INSERT INTO accounts (owner_user_id, name, type, currency, institution, credit_limit,
+                                                   statement_day, due_day, pays_in_full, interest_rate)
+                             VALUES (:u, :n, :t, :c, :i, :cl, :sd, :dd, :pf, :ir) RETURNING id"""),
                      {"u": user.id, "n": body.name.strip(), "t": body.type, "c": body.currency,
-                      "i": body.institution}).scalar_one()
+                      "i": body.institution, "cl": body.credit_limit, "sd": body.statement_day, "dd": body.due_day,
+                      "pf": body.pays_in_full, "ir": body.interest_rate}).scalar_one()
     return get_account(db, user, aid)
 
 
@@ -69,7 +90,7 @@ def create_account(body: AccountIn, user: User, db: DB):
 def list_my_accounts(user: User, db: DB):
     """Per-account view: my own accounts, regardless of household attribution (§3.5)."""
     rows = db.execute(text(_ACCOUNT_SELECT + " WHERE a.owner_user_id = :u ORDER BY a.created_at"), {"u": user.id})
-    return [AccountOut(**r._mapping) for r in rows]
+    return [_out(db, r) for r in rows]
 
 
 @router.get("/accounts/{aid}", response_model=AccountOut)
@@ -139,7 +160,7 @@ def household_accounts(hid: UUID, user: User, db: DB):
           JOIN household_accounts ha ON ha.account_id = x.id AND ha.household_id = :h
           JOIN household_people ow ON ow.household_id = :h AND ow.user_id = x.owner_user_id
          ORDER BY x.owner_name, x.name"""), {"u": user.id, "h": hid})
-    return [HouseholdAccountOut(**r._mapping) for r in rows]
+    return [_out(db, r, HouseholdAccountOut) for r in rows]
 
 
 @router.put("/households/{hid}/accounts/{aid}", response_model=HouseholdAccountOut)

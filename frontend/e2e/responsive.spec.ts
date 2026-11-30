@@ -123,3 +123,16 @@ test("reconcile sheet opens from accounts", async ({ page }) => {
   const box = await sheet.boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
 });
+
+test("credit card shows what's owed and the add form fits", async ({ page }) => {
+  await page.goto("/#/accounts");
+  await expect(page.getByRole("progressbar", { name: /credit used/ })).toBeVisible();
+  await expect(page.getByText(/used of £2,500/)).toBeVisible();
+  await page.getByRole("button", { name: "+ Add account" }).click();
+  await page.getByLabel("Type").selectOption("card");
+  await expect(page.getByLabel("Credit limit")).toBeVisible();
+  await expect(page.getByLabel("Payment due on the")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.goto("/#/");
+  await expect(page.getByRole("link", { name: "Net worth" })).toBeVisible();
+});

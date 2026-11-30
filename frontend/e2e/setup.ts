@@ -20,6 +20,11 @@ export default async function setup() {
   for (const [n, desc, amt] of rows.slice().reverse()) { bal += amt; lines.push(`${d(n)},${desc},${amt},${bal.toFixed(2)}`); }
   const prev = await (await api.post(`/api/accounts/${acc.id}/imports/preview`, { multipart: { files: { name: "s.csv", mimeType: "text/csv", buffer: Buffer.from(lines.join("\n")) } } })).json();
   await api.post("/api/import-runs", { data: { preview_ids: prev.map((p: { id: string }) => p.id) } });
+  // a credit card with a limit and statement dates, owing a little (v0.4.0)
+  const card = await (await api.post("/api/accounts", { data: { name: "Amex Platinum Rewards Credit Card", type: "card", currency: "GBP",
+    credit_limit: "2500", statement_day: 1, due_day: 22, pays_in_full: true, interest_rate: "24.9" } })).json();
+  await api.put(`/api/households/${hh.id}/accounts/${card.id}`, { data: { attribution: "include" } });
+  await api.put(`/api/accounts/${card.id}/opening`, { data: { balance: "-640.25", date: d(45) } });
   await api.storageState({ path: "e2e/.auth.json" });
   writeFileSync("e2e/.household", hh.id);
   await api.dispose();

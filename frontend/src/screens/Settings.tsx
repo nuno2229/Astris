@@ -7,6 +7,7 @@ import Notifications from "./Notifications";
 import ServerSettings, { useServer } from "./ServerSettings";
 import DataSettings from "./DataSettings";
 import Security from "./Security";
+import ServerPeople from "./ServerPeople";
 
 interface SettingsData {
   llm_enabled: boolean; llm_base_url: string | null; llm_model: string | null;
@@ -57,7 +58,7 @@ export default function Settings({ household }: { household: Household }) {
         {tab === "money" && <Rates household={household} />}
         {tab === "security" && <Security />}
         {tab === "data" && <DataSettings household={household} />}
-        {tab === "server" && <><ServerSettings /><ServerOnlyNote /></>}
+        {tab === "server" && <><ServerSettings /><AdminOnly><ServerPeople /></AdminOnly><ServerOnlyNote /></>}
       </div>
     </>
   );
@@ -296,4 +297,10 @@ function PhoneCamera() {
       </div>
     </>
   );
+}
+
+/** Only the server admin sees what's inside. */
+function AdminOnly({ children }: { children: React.ReactNode }) {
+  const [s] = useServer();
+  return s?.is_admin ? <>{children}</> : null;
 }
