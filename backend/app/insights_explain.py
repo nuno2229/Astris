@@ -159,8 +159,9 @@ def _receipt_items(db: Session, hid: UUID, cat: str, start: date, end: date, pre
     return facts, len({r.rid for r in now})
 
 
-def rule_sentences(c: CategoryWhy, cur: str, frac: Decimal = Decimal(1)) -> list[str]:
-    """frac < 1 while the month is still going: compare with a usual month up to the same day."""
+def rule_sentences(c: CategoryWhy, cur: str, frac: Decimal = Decimal(1), going: bool | None = None) -> list[str]:
+    """While the month is still going (including its last day): compare with a usual month up to the same day (frac)."""
+    going = frac < 1 if going is None else going
     s = []
     if c.usual is not None and c.usual == 0:
         s.append(f"{_m(c.spent, cur)} this month; nothing in {c.category} in the 3 months before.")
@@ -168,9 +169,9 @@ def rule_sentences(c: CategoryWhy, cur: str, frac: Decimal = Decimal(1)) -> list
         usual = c.usual * frac
         diff = c.spent - usual
         word = "more" if diff > 0 else "less"
-        s.append(f"{_m(c.spent, cur)} " + ("so far this month" if frac < 1 else "this month") +
+        s.append(f"{_m(c.spent, cur)} " + ("so far this month" if going else "this month") +
                  f", {_m(abs(diff), cur)} {word} than " +
-                 (f"usual by this point in the month ({_m(usual, cur)})." if frac < 1 else f"your usual {_m(c.usual, cur)}."))
+                 (f"usual by this point in the month ({_m(usual, cur)})." if going else f"your usual {_m(c.usual, cur)}."))
     else:
         s.append(f"{_m(c.spent, cur)} this month (no earlier months to compare with yet).")
     ups = [d for d in c.shops if d.this_month - d.usual >= 5]
@@ -179,7 +180,7 @@ def rule_sentences(c: CategoryWhy, cur: str, frac: Decimal = Decimal(1)) -> list
         s.append("Most of the rise: " + "; ".join(
             f"{d.name} {_m(d.this_month, cur)}" + (f" (usually {_m(d.usual, cur)})" if d.usual > 0 else " (new this month)")
             for d in ups[:3]) + ".")
-    if downs and frac == 1 and (c.usual is not None and c.spent < c.usual):
+    if downs and not going and (c.usual is not None and c.spent < c.usual):
         s.append("You spent less at " + "; ".join(f"{d.name} ({_m(d.this_month, cur)}, usually {_m(d.usual, cur)})" for d in downs[:3]) + ".")
     if c.usual_payments is not None and c.payments and abs(Decimal(c.payments) - c.usual_payments) >= 2:
         s.append(f"{c.payments} payments, against about {c.usual_payments:.0f} in a usual month.")
@@ -265,18 +266,19 @@ def explain(db: Session, hid: UUID, home: str, month: date, use_ai: bool = True)
     key = f"{month.year:04d}-{month.month:02d}"
     today = date.today()
     frac = Decimal(1)
-    if (today.year, today.month) == (month.year, month.month):
+    going = (today.year, today.month) == (month.year, month.month)   # still the current month, even on its last day
+    if going:
         frac = (Decimal(today.day) / calendar.monthrange(month.year, month.month)[1]).quantize(Decimal("0.0001"))
     for c in cats:
-        c.explanation = rule_sentences(c, home, frac)
+        c.explanation = rule_sentences(c, home, frac, going)
     ups = sorted([c for c in cats if c.usual is not None and c.spent > c.usual * frac],
                  key=lambda c: -(c.spent - c.usual * frac))
-    overview = f"You spent {_m(total, home)} " + (f"so far in {month.strftime('%B')}" if frac < 1 else f"in {month.strftime('%B %Y')}")
+    overview = f"You spent {_m(total, home)} " + (f"so far in {month.strftime('%B')}" if going else f"in {month.strftime('%B %Y')}")
     if usual_total:
         u = usual_total * frac
         diff = total - u
         overview += f", {_m(abs(diff), home)} {'more' if diff > 0 else 'less'} than " + \
-            (f"usual by this point ({_m(u, home)})" if frac < 1 else f"a usual month ({_m(usual_total, home)})")
+            (f"usual by this point ({_m(u, home)})" if going else f"a usual month ({_m(usual_total, home)})")
     overview += "."
     if ups:
         overview += " The biggest rise was " + " and ".join(f"{c.category} (+{_m(c.spent - c.usual * frac, home)})" for c in ups[:2]) + "."
